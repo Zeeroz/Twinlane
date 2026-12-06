@@ -1,0 +1,34 @@
+# Publie une release quand on pousse une étiquette de version :
+#   git tag v1.2.0
+#   git push origin v1.2.0
+# La release contient FenixLink.exe et FenixLink.exe.sha256, que FenixLink utilise pour se mettre à jour.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Compiler
+        shell: pwsh
+        run: ./build.ps1 -Version "${{ github.ref_name }}"
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/FenixLink.exe
+            dist/FenixLink.exe.sha256
+          generate_release_notes: true
