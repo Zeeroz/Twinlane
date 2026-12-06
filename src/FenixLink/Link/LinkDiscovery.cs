@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,6 +10,8 @@ using System.Threading;
 using FenixLink.Core;
 
 using FenixLink.Util;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Link;
 
@@ -50,7 +52,7 @@ internal sealed class LinkDiscovery : IDisposable
         _rx.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         _rx.EnableBroadcast = true;
         try { _rx.Client.Bind(new IPEndPoint(IPAddress.Any, BeaconPort)); }
-        catch (Exception ex) { Error = "Découverte réseau indisponible : " + ex.Message; Log.Error(Error); }
+        catch (Exception ex) { Error = T("Découverte réseau indisponible : ", "Network discovery unavailable: ") + ex.Message; Log.Error(Error); }
 
         _tx = new UdpClient { EnableBroadcast = true };
 

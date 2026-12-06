@@ -1,6 +1,8 @@
 using System;
 using System.Runtime.InteropServices;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Ndi;
 
 /// <summary>Une source NDI® émettrice (vidéo + audio).</summary>
@@ -14,7 +16,7 @@ internal sealed unsafe class NdiSender : IDisposable
 
     public NdiSender(string name)
     {
-        if (!NdiLib.IsAvailable) throw new InvalidOperationException("Runtime NDI non chargé.");
+        if (!NdiLib.IsAvailable) throw new InvalidOperationException(T("Runtime NDI non chargé.", "NDI Runtime not loaded."));
         Name = name;
         _name = Marshal.StringToCoTaskMemUTF8(name);
         var create = new NDIlib_send_create_t
@@ -29,7 +31,7 @@ internal sealed unsafe class NdiSender : IDisposable
         {
             Marshal.FreeCoTaskMem(_name);
             _name = IntPtr.Zero;
-            throw new InvalidOperationException("Impossible de créer la source NDI.");
+            throw new InvalidOperationException(T("Impossible de créer la source NDI.", "Could not create the NDI source."));
         }
     }
 

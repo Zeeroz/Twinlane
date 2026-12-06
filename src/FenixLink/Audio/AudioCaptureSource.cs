@@ -3,6 +3,8 @@ using System.Threading;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Audio;
 
 /// <summary>
@@ -57,8 +59,8 @@ internal sealed class AudioCaptureSource : IDisposable
                  || (fmt is WaveFormatExtensible ext && ext.SubFormat == SubtypeFloat);
         bool pcm = fmt.Encoding == WaveFormatEncoding.Pcm
                    || (fmt is WaveFormatExtensible ext2 && ext2.SubFormat == SubtypePcm);
-        if (!_float && !pcm) throw new NotSupportedException($"Format audio non supporté ({fmt.Encoding}).");
-        if (_float && _bits != 32) throw new NotSupportedException($"Format flottant {_bits} bits non supporté.");
+        if (!_float && !pcm) throw new NotSupportedException(T($"Format audio non supporté ({fmt.Encoding}).", $"Unsupported audio format ({fmt.Encoding})."));
+        if (_float && _bits != 32) throw new NotSupportedException(T($"Format flottant {_bits} bits non supporté.", $"Unsupported {_bits}-bit float format."));
 
         _resampler = new LinearResampler(fmt.SampleRate, SampleRate);
         _capture.DataAvailable += OnData;

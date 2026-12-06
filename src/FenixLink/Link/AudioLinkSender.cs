@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -11,6 +11,8 @@ using FenixLink.Core;
 using FenixLink.Util;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Link;
 
@@ -201,7 +203,7 @@ internal sealed class AudioLinkSender : IDisposable
 
             // Windows trop ancien : capture classique de la sortie par défaut (OBS n'est alors pas exclu).
             var device = AudioDevices.Resolve(null, capture: false);
-            if (device == null) { Error = "Aucune sortie audio trouvée."; return; }
+            if (device == null) { Error = T("Aucune sortie audio trouvée.", "No audio output found."); return; }
             try
             {
                 _source = new AudioCaptureSource(device, loopback: true);
@@ -364,7 +366,7 @@ internal sealed class MicLinkSender : IDisposable
     {
         _discovery = discovery;
         DeviceId = deviceId;
-        var device = AudioDevices.Resolve(deviceId, capture: true) ?? throw new InvalidOperationException("Aucun micro trouvé.");
+        var device = AudioDevices.Resolve(deviceId, capture: true) ?? throw new InvalidOperationException(T("Aucun micro trouvé.", "No microphone found."));
         try { _capture = new AudioCaptureSource(device, loopback: false, bufferMs: 10, tap: OnSamples); }
         catch { device.Dispose(); throw; }
     }

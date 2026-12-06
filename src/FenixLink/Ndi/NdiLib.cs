@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Ndi;
 
 // Structures C de l'API NDI (Processing.NDI.Lib.h). Disposition naturelle x64.
@@ -143,7 +145,7 @@ internal static unsafe class NdiLib
                     Bind();
                     if (_initialize() == 0)
                     {
-                        LastError = "Le processeur ne supporte pas NDI (SSE4.2 requis).";
+                        LastError = T("Le processeur ne supporte pas NDI (SSE4.2 requis).", "This processor does not support NDI (SSE4.2 required).");
                         NativeLibrary.Free(_lib);
                         _lib = IntPtr.Zero;
                         return false;

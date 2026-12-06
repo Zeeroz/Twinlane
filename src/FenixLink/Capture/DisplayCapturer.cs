@@ -6,6 +6,8 @@ using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.Mathematics;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Capture;
 
 /// <summary>L'accès à l'écran a été perdu (changement de mode, UAC, plein écran exclusif…).</summary>
@@ -111,7 +113,7 @@ public sealed unsafe class DisplayCapturer : IDisposable
         }
 
         if (foundAdapter == null || foundOutput == null)
-            throw new CaptureLostException($"Écran {display.DeviceName} introuvable.");
+            throw new CaptureLostException(T($"Écran {display.DeviceName} introuvable.", $"Display {display.DeviceName} not found."));
 
         using (foundAdapter)
         using (foundOutput)
@@ -130,17 +132,17 @@ public sealed unsafe class DisplayCapturer : IDisposable
             }
             catch (SharpGen.Runtime.SharpGenException ex) when (ex.ResultCode == Vortice.DXGI.ResultCode.NotCurrentlyAvailable)
             {
-                throw new InvalidOperationException("Trop d'applications capturent déjà cet écran.", ex);
+                throw new InvalidOperationException(T("Trop d'applications capturent déjà cet écran.", "Too many applications are already capturing this display."), ex);
             }
             catch (SharpGen.Runtime.SharpGenException ex) when (ex.ResultCode == Vortice.DXGI.ResultCode.Unsupported)
             {
                 throw new InvalidOperationException(
-                    "Capture non supportée sur cet écran (PC portable hybride ? Force FenixLink sur le GPU qui pilote l'écran dans Paramètres Windows > Affichage > Graphiques).", ex);
+                    T("Capture non supportée sur cet écran (PC portable hybride ? Force FenixLink sur le GPU qui pilote l'écran dans Paramètres Windows > Affichage > Graphiques).", "Capture is not supported on this display (hybrid laptop? Assign FenixLink to the GPU driving the display in Windows Settings > Display > Graphics)."), ex);
             }
             catch (SharpGen.Runtime.SharpGenException ex)
             {
                 // E_ACCESSDENIED pendant l'écran sécurisé (UAC, Ctrl+Alt+Suppr) : on réessaiera.
-                throw new CaptureLostException("Écran momentanément indisponible : " + ex.Message);
+                throw new CaptureLostException(T("Écran momentanément indisponible : ", "Display temporarily unavailable: ") + ex.Message);
             }
         }
 
@@ -232,7 +234,7 @@ public sealed unsafe class DisplayCapturer : IDisposable
         var hr = _dup.AcquireNextFrame(timeoutMs, out OutduplFrameInfo info, out IDXGIResource? resource);
         if (hr == Vortice.DXGI.ResultCode.WaitTimeout) return false;
         if (hr == Vortice.DXGI.ResultCode.AccessLost || hr == Vortice.DXGI.ResultCode.DeviceRemoved || hr == Vortice.DXGI.ResultCode.DeviceReset)
-            throw new CaptureLostException("Accès à l'écran perdu.");
+            throw new CaptureLostException(T("Accès à l'écran perdu.", "Lost access to the display."));
         hr.CheckError();
 
         bool changed = false;

@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using NAudio.Wave;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Audio;
 
 /// <summary>
@@ -84,7 +86,7 @@ public sealed unsafe class ProcessLoopbackCapture : IWaveIn
             var handler = new ActivationHandler();
             var iid = IidAudioClient;
             int hr = ActivateAudioInterfaceAsync(VirtualDevice, ref iid, propVariant, handler, out _);
-            if (hr < 0) { error = $"Activation refusée (0x{hr:X8})."; return false; }
+            if (hr < 0) { error = T("Activation refusée", "Activation refused") + $" (0x{hr:X8})."; return false; }
             if (!handler.Done.Wait(5000)) { error = "Activation trop longue."; return false; }
             if (handler.Result < 0 || handler.Client == null)
             {
@@ -148,7 +150,7 @@ public sealed unsafe class ProcessLoopbackCapture : IWaveIn
         {
             _client.SetEventHandle(_event.SafeWaitHandle.DangerousGetHandle());
             int startHr = _client.Start();
-            if (startHr < 0) throw new InvalidOperationException($"Démarrage de la capture impossible (0x{startHr:X8}).");
+            if (startHr < 0) throw new InvalidOperationException(T("Démarrage de la capture impossible", "Could not start capture") + $" (0x{startHr:X8}).");
 
             while (_running)
             {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -50,9 +50,10 @@ public partial class App : Application
         }
 
         bool updated = e.Args.Contains("--updated");
+        bool restarted = e.Args.Contains("--restart");
         _mutex = new Mutex(true, MutexName, out var isFirst);
-        // Juste après une mise à jour, l'ancienne version peut mettre un instant à se fermer.
-        if (!isFirst && updated)
+        // Juste après une mise à jour ou un changement de langue, l'ancienne instance peut mettre un instant à se fermer.
+        if (!isFirst && (updated || restarted))
         {
             try { isFirst = _mutex.WaitOne(5000); } catch (AbandonedMutexException) { isFirst = true; }
         }
@@ -81,7 +82,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error("Erreur non gérée (interface)", args.Exception);
-            MessageBox.Show(args.Exception.Message, "FenixLink — erreur inattendue", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(args.Exception.Message, Loc.T("FenixLink — erreur inattendue", "FenixLink — unexpected error"), MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
@@ -103,10 +104,11 @@ public partial class App : Application
             Color.FromRgb(0xFF, 0x7A, 0x4A));
 
         Settings = AppSettings.Load();
+        Loc.Init(Settings.Language);
         StreamEngine.ApplyProcessPriority(Settings.Role == PcRole.Game && Settings.GamePriority);
         if (NdiLib.TryInitialize()) Log.Info($"NDI : {NdiLib.Version} ({NdiLib.LoadedPath})");
         else Log.Warn("NDI indisponible : " + NdiLib.LastError);
-        Log.Info($"Réglages : rôle {Settings.Role}, {(Settings.TargetHeight == 0 ? "natif" : Settings.TargetHeight + "p")}{Settings.Fps}, " +
+        Log.Info($"Réglages : langue {(Loc.English ? "en" : "fr")}, rôle {Settings.Role},{(Settings.TargetHeight == 0 ? "natif" : Settings.TargetHeight + "p")}{Settings.Fps}, " +
                  $"priorité au jeu {Settings.GamePriority}, son {Settings.SystemAudio}, micro {Settings.Microphone}, " +
                  $"retour {Settings.ReturnAudio}, micro vers stream {Settings.ForwardMic}, partage {Settings.ShareAudio}, VB-CABLE {Settings.ReceiveMic}");
         Link = new LinkService();
@@ -116,7 +118,7 @@ public partial class App : Application
         _tray = new TrayIcon(ShowMainWindow, ToggleStream, ExitApp);
         Engine.StateChanged += (state, _) => Dispatcher.BeginInvoke(() => _tray?.SetLive(state == EngineState.Live, PcRole.Game));
 
-        bool toTray = !updated && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
+        bool toTray = !updated && !restarted && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
         if (updated) _window.ShowUpdatedNotice();
         if (!toTray) _window.Show();
 
@@ -140,6 +142,15 @@ public partial class App : Application
     public void NotifyHiddenToTray() => _tray?.NotifyHidden();
 
     public void UpdateTray(bool active, PcRole role) => _tray?.SetLive(active, role);
+
+    /// <summary>Relance FenixLink (changement de langue).</summary>
+    public void Restart()
+    {
+        var exe = Environment.ProcessPath;
+        if (exe == null) return;
+        ExitApp();
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "--restart") { UseShellExecute = false });
+    }
 
     public void ExitApp()
     {

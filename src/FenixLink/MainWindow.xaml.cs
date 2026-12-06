@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -13,14 +13,17 @@ using FenixLink.Core;
 using FenixLink.Ndi;
 using FenixLink.Util;
 using Wpf.Ui.Controls;
+using static FenixLink.Util.Loc;
 
 namespace FenixLink;
 
-public sealed record Choice(string Label, int Value);
+// ToString = libellé : c'est aussi ce que lisent les lecteurs d'écran.
+public sealed record Choice(string Label, int Value) { public override string ToString() => Label; }
+public sealed record LanguageChoice(string Label, string Code) { public override string ToString() => Label; }
 
 public partial class MainWindow : FluentWindow
 {
-    private static readonly Choice[] Resolutions =
+    private readonly Choice[] Resolutions =
     {
         new("Native", 0),
         new("2160p", 2160),
@@ -30,13 +33,15 @@ public partial class MainWindow : FluentWindow
         new("720p", 720),
     };
 
-    private static readonly Choice[] FpsChoices =
+    private static string FpsUnit => T("i/s", "fps");
+
+    private readonly Choice[] FpsChoices = new[] { 30, 50, 60, 120, 144 }.Select(f => new Choice($"{f} {FpsUnit}", f)).ToArray();
+
+    private readonly LanguageChoice[] Languages =
     {
-        new("30 i/s", 30),
-        new("50 i/s", 50),
-        new("60 i/s", 60),
-        new("120 i/s", 120),
-        new("144 i/s", 144),
+        new(T("Automatique (Windows)", "Automatic (Windows)"), ""),
+        new("Français", "fr"),
+        new("English", "en"),
     };
 
     private readonly AppSettings _s = App.Settings;
@@ -95,7 +100,7 @@ public partial class MainWindow : FluentWindow
         if (_updating) return;
         if (!Updater.IsConfigured)
         {
-            if (manual) ShowUpdateMessage("Mises à jour", "Le dépôt GitHub de FenixLink n'est pas encore configuré dans cette version.", showButtons: false);
+            if (manual) ShowUpdateMessage(T("Mises à jour", "Updates"), T("Le dépôt GitHub de FenixLink n'est pas encore configuré dans cette version.", "FenixLink's GitHub repository is not set up in this build."), showButtons: false);
             return;
         }
         try
@@ -105,15 +110,16 @@ public partial class MainWindow : FluentWindow
             {
                 _update = update;
                 Log.Info($"Mise à jour disponible : {update.Tag}");
-                ShowUpdateMessage($"FenixLink {update.Version} est disponible",
-                    $"Tu as la version {Updater.CurrentVersion}. La mise à jour prend quelques secondes et relance FenixLink.", showButtons: true);
+                ShowUpdateMessage(T($"FenixLink {update.Version} est disponible", $"FenixLink {update.Version} is available"),
+                    T($"Tu as la version {Updater.CurrentVersion}. La mise à jour prend quelques secondes et relance FenixLink.",
+                      $"You have version {Updater.CurrentVersion}. Updating takes a few seconds and restarts FenixLink."), showButtons: true);
             }
-            else if (manual) ShowUpdateMessage("FenixLink est à jour", $"Version {Updater.CurrentVersion}.", showButtons: false);
+            else if (manual) ShowUpdateMessage(T("FenixLink est à jour", "FenixLink is up to date"), $"Version {Updater.CurrentVersion}.", showButtons: false);
         }
         catch (Exception ex)
         {
             Log.Warn("Vérification des mises à jour impossible : " + ex.Message);
-            if (manual) ShowUpdateMessage("Vérification impossible", ex.Message, showButtons: false);
+            if (manual) ShowUpdateMessage(T("Vérification impossible", "Could not check for updates"), ex.Message, showButtons: false);
         }
     }
 
@@ -134,14 +140,15 @@ public partial class MainWindow : FluentWindow
 
     /// <summary>Premier lancement après une mise à jour.</summary>
     public void ShowUpdatedNotice() =>
-        ShowUpdateMessage($"FenixLink est passé en version {Updater.CurrentVersion}", "La mise à jour s'est bien installée.", showButtons: false);
+        ShowUpdateMessage(T($"FenixLink est passé en version {Updater.CurrentVersion}", $"FenixLink has been updated to {Updater.CurrentVersion}"),
+            T("La mise à jour s'est bien installée.", "The update was installed successfully."), showButtons: false);
 
     private async void UpdateInstall_Click(object sender, RoutedEventArgs e)
     {
         if (_update == null) return;
         if (_engine.IsRunning)
         {
-            UpdateText.Text = "Coupe le direct avant de mettre à jour : FenixLink doit redémarrer.";
+            UpdateText.Text = T("Coupe le direct avant de mettre à jour : FenixLink doit redémarrer.", "Stop the stream before updating: FenixLink needs to restart.");
             return;
         }
         _updating = true;
@@ -154,7 +161,7 @@ public partial class MainWindow : FluentWindow
         catch (Exception ex)
         {
             Log.Error("Mise à jour échouée", ex);
-            UpdateText.Text = "Échec de la mise à jour : " + ex.Message;
+            UpdateText.Text = T("Échec de la mise à jour : ", "Update failed: ") + ex.Message;
             UpdateInstallButton.IsEnabled = true;
             _updating = false;
         }
@@ -207,7 +214,7 @@ public partial class MainWindow : FluentWindow
     private void LoadDisplays()
     {
         try { _displays = DisplayEnumerator.Enumerate(); }
-        catch (Exception ex) { _displays = new List<DisplayInfo>(); ShowError("Impossible de lister les écrans : " + ex.Message); }
+        catch (Exception ex) { _displays = new List<DisplayInfo>(); ShowError(T("Impossible de lister les écrans : ", "Could not list displays: ") + ex.Message); }
 
         DisplayCombo.ItemsSource = _displays;
         DisplayCombo.SelectedItem = _displays.FirstOrDefault(d => d.DeviceName == _s.DisplayDeviceName)
@@ -230,7 +237,7 @@ public partial class MainWindow : FluentWindow
         ReturnDeviceCombo.SelectedItem = heads.FirstOrDefault(d => d.Id == _s.ReturnDeviceId) ?? heads[0];
 
         var micOuts = AudioDevices.List(capture: false);
-        micOuts[0] = new AudioDeviceInfo(AudioDevices.DefaultId, "VB-CABLE (CABLE Input), détecté automatiquement");
+        micOuts[0] = new AudioDeviceInfo(AudioDevices.DefaultId, T("VB-CABLE (CABLE Input), détecté automatiquement", "VB-CABLE (CABLE Input), detected automatically"));
         MicOutputCombo.ItemsSource = micOuts;
         MicOutputCombo.SelectedItem = micOuts.FirstOrDefault(d => d.Id == _s.MicOutputDeviceId) ?? micOuts[0];
     }
@@ -253,6 +260,8 @@ public partial class MainWindow : FluentWindow
         ForwardMicSwitch.IsChecked = _s.ForwardMic;
         GamePrioritySwitch.IsChecked = _s.GamePriority;
         CheckUpdatesSwitch.IsChecked = _s.CheckUpdates;
+        LanguageCombo.ItemsSource = Languages;
+        LanguageCombo.SelectedItem = Languages.FirstOrDefault(l => l.Code == _s.Language) ?? Languages[0];
         AppVersionRun.Text = $"FenixLink {Updater.CurrentVersion}" + (Updater.IsConfigured ? $" · github.com/{Updater.Repository}" : "");
         SeparateMicSwitch.IsChecked = _s.SeparateMicSource;
         RoleCombo.SelectedIndex = IsStreamPc ? 1 : 0;
@@ -271,9 +280,8 @@ public partial class MainWindow : FluentWindow
     {
         bool ok = NdiLib.TryInitialize();
         NdiBar.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
-        NdiVersionRun.Text = ok
-            ? $"{NdiLib.Version}. NDI® est une marque déposée de Vizrt NDI AB."
-            : "NDI® est une marque déposée de Vizrt NDI AB.";
+        var trademark = T("NDI® est une marque déposée de Vizrt NDI AB.", "NDI® is a registered trademark of Vizrt NDI AB.");
+        NdiVersionRun.Text = ok ? $"{NdiLib.Version}. {trademark}" : trademark;
     }
 
     // Flux
@@ -285,12 +293,12 @@ public partial class MainWindow : FluentWindow
         if (!NdiLib.TryInitialize())
         {
             RefreshNdiStatus();
-            ShowError("Installe d'abord le NDI Runtime, puis clique sur Vérifier.");
+            ShowError(T("Installe d'abord le NDI Runtime, puis clique sur Vérifier.", "Install the NDI Runtime first, then click Check again."));
             return;
         }
         if (DisplayCombo.SelectedItem is not DisplayInfo display)
         {
-            ShowError("Aucun écran sélectionné.");
+            ShowError(T("Aucun écran sélectionné.", "No display selected."));
             return;
         }
 
@@ -333,7 +341,7 @@ public partial class MainWindow : FluentWindow
     private void ApplyLink()
     {
         try { _link.Apply(_s); }
-        catch (Exception ex) { ShowError("Lien audio : " + ex.Message); }
+        catch (Exception ex) { ShowError(T("Lien audio : ", "Audio link: ") + ex.Message); }
         ((App)Application.Current).UpdateTray(IsStreamPc ? _link.IsSharing : _engine.State == EngineState.Live, _s.Role);
     }
 
@@ -357,18 +365,18 @@ public partial class MainWindow : FluentWindow
         SourceNameBox.IsEnabled = !running;
         VideoLockedHint.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
 
-        StartLabel.Text = running ? "Couper le direct" : "Passer en direct";
+        StartLabel.Text = running ? T("Couper le direct", "Stop streaming") : T("Passer en direct", "Go live");
         StartButton.Appearance = running ? ControlAppearance.Secondary : ControlAppearance.Primary;
         StartButton.Foreground = (Brush)FindResource(running ? "ChalkText" : "WindowBg");
 
         // Point de couleur : vert = direct, ambre = transition, rouge = erreur, gris = repos.
         var (text, dot) = _engine.State switch
         {
-            EngineState.Live => ("En direct", Rgb(0x3D, 0xDC, 0x84)),
-            EngineState.Starting => ("Démarrage…", Rgb(0xFF, 0xB0, 0x40)),
-            EngineState.Recovering => ("Reconnexion…", Rgb(0xFF, 0xB0, 0x40)),
-            EngineState.Error => ("Erreur", Rgb(0xFF, 0x5E, 0x6C)),
-            _ => ("Hors ligne", Rgb(0x5E, 0x5C, 0x66)),
+            EngineState.Live => (T("En direct", "Live"), Rgb(0x3D, 0xDC, 0x84)),
+            EngineState.Starting => (T("Démarrage…", "Starting…"), Rgb(0xFF, 0xB0, 0x40)),
+            EngineState.Recovering => (T("Reconnexion…", "Reconnecting…"), Rgb(0xFF, 0xB0, 0x40)),
+            EngineState.Error => (T("Erreur", "Error"), Rgb(0xFF, 0x5E, 0x6C)),
+            _ => (T("Hors ligne", "Offline"), Rgb(0x5E, 0x5C, 0x66)),
         };
         StatusText.Text = text;
         StatusDot.Fill = new SolidColorBrush(dot);
@@ -387,7 +395,7 @@ public partial class MainWindow : FluentWindow
         else
         {
             SourceLine.Visibility = Visibility.Collapsed;
-            StatsLine.Text = "Prêt à émettre";
+            StatsLine.Text = T("Prêt à émettre", "Ready to go live");
             StatsLine.ToolTip = null;
         }
     }
@@ -396,19 +404,19 @@ public partial class MainWindow : FluentWindow
     {
         bool sharing = _link.IsSharing;
         bool connected = _link.ShareConnected;
-        StatusText.Text = !sharing ? "Partage en pause" : connected ? "Son partagé" : "En attente";
+        StatusText.Text = !sharing ? T("Partage en pause", "Sharing paused") : connected ? T("Son partagé", "Audio shared") : T("En attente", "Waiting");
         StatusDot.Fill = new SolidColorBrush(!sharing ? Rgb(0x5E, 0x5C, 0x66)
             : connected ? Rgb(0x3D, 0xDC, 0x84) : Rgb(0xFF, 0xB0, 0x40));
         StatsLine.Text = _link.ShareStatus;
         StatsLine.ToolTip = null;
         SourceLine.Visibility = Visibility.Collapsed;
         ObsHint.Text = !sharing ? ""
-            : _link.ShareExcludesObs ? "OBS est exclu : le son du jeu ne revient pas dans le casque."
-            : "Si OBS tourne sur ce PC, son son est exclu automatiquement pour éviter l'écho.";
+            : _link.ShareExcludesObs ? T("OBS est exclu : le son du jeu ne revient pas dans le casque.", "OBS is excluded: game audio does not come back into the headset.")
+            : T("Si OBS tourne sur ce PC, son son est exclu automatiquement pour éviter l'écho.", "If OBS runs on this PC, its audio is excluded automatically to avoid echo.");
         MicLinkStatusText.Text = _link.MicReceiveStatus;
         VbCableBar.Visibility = _link.VbCableMissing ? Visibility.Visible : Visibility.Collapsed;
 
-        StartLabel.Text = sharing ? "Mettre le partage en pause" : "Partager le son";
+        StartLabel.Text = sharing ? T("Mettre le partage en pause", "Pause sharing") : T("Partager le son", "Share audio");
         StartButton.Appearance = sharing ? ControlAppearance.Secondary : ControlAppearance.Primary;
         StartButton.Foreground = (Brush)FindResource(sharing ? "ChalkText" : "WindowBg");
     }
@@ -458,12 +466,15 @@ public partial class MainWindow : FluentWindow
         string resText = _engine.OutputHeight > 0 ? $"{_engine.OutputHeight}p" : "–";
         int receivers = _engine.Connections;
         string cpuText = cpuPct.ToString(cpuPct < 10 ? "0.0" : "0");
-        StatsLine.Text = $"{fpsText} i/s · {resText} · {receivers} récepteur{(receivers > 1 ? "s" : "")} · CPU {cpuText} %";
+        string receiversText = T($"{receivers} récepteur{(receivers > 1 ? "s" : "")}", $"{receivers} receiver{(receivers != 1 ? "s" : "")}");
+        StatsLine.Text = $"{fpsText} {FpsUnit} · {resText} · {receiversText} · CPU {cpuText}{T(" %", "%")}";
         StatsLine.ToolTip = _engine.OutputHeight > 0 ? $"{_engine.OutputWidth}×{_engine.OutputHeight} UYVY" : null;
 
         var audioErr = _engine.AudioError;
-        if (audioErr != null && !ErrorBar.IsOpen) ShowError("Audio : " + audioErr);
+        if (audioErr != null && !ErrorBar.IsOpen) ShowError(T("Audio : ", "Audio: ") + audioErr);
     }
+
+    private static string Pct(double v) => $"{v * 100:0}" + T(" %", "%");
 
     private static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
 
@@ -516,9 +527,9 @@ public partial class MainWindow : FluentWindow
         {
             _engine.ConfigureAudio(_s);
             var err = _engine.AudioError;
-            if (err != null) ShowError("Audio : " + err); else HideError();
+            if (err != null) ShowError(T("Audio : ", "Audio: ") + err); else HideError();
         }
-        catch (Exception ex) { ShowError("Audio : " + ex.Message); }
+        catch (Exception ex) { ShowError(T("Audio : ", "Audio: ") + ex.Message); }
     }
 
     private void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -534,11 +545,11 @@ public partial class MainWindow : FluentWindow
 
     private void UpdateVolumeTexts()
     {
-        SystemVolumeText.Text = $"{SystemVolume.Value * 100:0} %";
-        MicVolumeText.Text = $"{MicVolume.Value * 100:0} %";
-        if (ReturnVolumeText != null) ReturnVolumeText.Text = $"{ReturnVolume.Value * 100:0} %";
-        if (ShareVolumeText != null) ShareVolumeText.Text = $"{ShareVolume.Value * 100:0} %";
-        if (MicLinkVolumeText != null) MicLinkVolumeText.Text = $"{MicLinkVolume.Value * 100:0} %";
+        SystemVolumeText.Text = Pct(SystemVolume.Value);
+        MicVolumeText.Text = Pct(MicVolume.Value);
+        if (ReturnVolumeText != null) ReturnVolumeText.Text = Pct(ReturnVolume.Value);
+        if (ShareVolumeText != null) ShareVolumeText.Text = Pct(ShareVolume.Value);
+        if (MicLinkVolumeText != null) MicLinkVolumeText.Text = Pct(MicLinkVolume.Value);
     }
 
     // Lien audio entre les deux PC
@@ -600,12 +611,14 @@ public partial class MainWindow : FluentWindow
             await System.Threading.Tasks.Task.Run(() => _link.RecheckMicOutput());
             VbCableProgress.Text = result switch
             {
-                VbCableInstaller.Result.Installed => "VB-CABLE est installé. Si Discord ne voit pas « CABLE Output », redémarre le PC.",
-                VbCableInstaller.Result.InstallerOpened => "Termine l'installation dans la fenêtre VB-CABLE, puis redémarre le PC si besoin.",
-                _ => "Installation annulée.",
+                VbCableInstaller.Result.Installed => T("VB-CABLE est installé. Si Discord ne voit pas « CABLE Output », redémarre le PC.",
+                                                       "VB-CABLE is installed. If Discord does not show “CABLE Output”, restart the PC."),
+                VbCableInstaller.Result.InstallerOpened => T("Termine l'installation dans la fenêtre VB-CABLE, puis redémarre le PC si besoin.",
+                                                             "Finish the installation in the VB-CABLE window, then restart the PC if needed."),
+                _ => T("Installation annulée.", "Installation cancelled."),
             };
         }
-        catch (Exception ex) { Log.Error("Installation de VB-CABLE échouée", ex); VbCableProgress.Text = "Échec : " + ex.Message; }
+        catch (Exception ex) { Log.Error("Installation de VB-CABLE échouée", ex); VbCableProgress.Text = T("Échec : ", "Failed: ") + ex.Message; }
         finally
         {
             VbCableInstallButton.IsEnabled = true;
@@ -664,14 +677,14 @@ public partial class MainWindow : FluentWindow
     private void UpdateSourceHint()
     {
         var name = string.IsNullOrWhiteSpace(SourceNameBox.Text) ? "FenixLink" : SourceNameBox.Text.Trim();
-        SourceNameHint.Text = $"Dans OBS : source NDI, puis {Environment.MachineName.ToUpperInvariant()} ({name})";
+        SourceNameHint.Text = T("Dans OBS : source NDI, puis ", "In OBS: NDI source, then ") + $"{Environment.MachineName.ToUpperInvariant()} ({name})";
     }
 
     private void Options_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
         try { Autostart.Set(AutostartSwitch.IsChecked == true); }
-        catch (Exception ex) { ShowError("Lancement avec Windows : " + ex.Message); }
+        catch (Exception ex) { ShowError(T("Lancement avec Windows : ", "Start with Windows: ") + ex.Message); }
         _s.AutoStartStream = AutoStreamSwitch.IsChecked == true;
         _s.StartMinimized = StartMinimizedSwitch.IsChecked == true;
         _s.CloseToTray = CloseToTraySwitch.IsChecked == true;
@@ -709,7 +722,21 @@ public partial class MainWindow : FluentWindow
     {
         RefreshNdiStatus();
         if (NdiLib.IsAvailable) HideError();
-        else ShowError("NDI Runtime introuvable. Redémarre FenixLink après l'installation.");
+        else ShowError(T("NDI Runtime introuvable. Redémarre FenixLink après l'installation.", "NDI Runtime not found. Restart FenixLink after installing it."));
+    }
+
+    private void Language_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || LanguageCombo.SelectedItem is not LanguageChoice choice || choice.Code == _s.Language) return;
+        _s.Language = choice.Code;
+        _s.Save();
+        Log.Info($"Langue choisie : {(choice.Code == "" ? "automatique" : choice.Code)}");
+        // La langue s'applique au démarrage : on relance tout de suite, sauf en plein direct.
+        if (_engine.IsRunning)
+            ShowUpdateMessage(T("Langue modifiée", "Language changed"),
+                T("Elle s'appliquera au prochain lancement de FenixLink.", "It will apply the next time FenixLink starts."), showButtons: false);
+        else
+            ((App)Application.Current).Restart();
     }
 
     // Fenêtre

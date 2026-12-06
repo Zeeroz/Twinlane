@@ -1,10 +1,12 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using FenixLink.Ndi;
 using FenixLink.Util;
 using NAudio.CoreAudioApi;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Audio;
 
@@ -21,7 +23,7 @@ public static class AudioDevices
     {
         var list = new List<AudioDeviceInfo>
         {
-            new(DefaultId, capture ? "Micro par défaut de Windows" : "Sortie par défaut de Windows"),
+            new(DefaultId, capture ? T("Micro par défaut de Windows", "Windows default microphone") : T("Sortie par défaut de Windows", "Windows default output")),
         };
         try
         {
@@ -147,7 +149,7 @@ internal sealed unsafe class AudioMixer : IDisposable
         var device = AudioDevices.Resolve(id, capture: !loopback);
         if (device == null)
         {
-            error = loopback ? "Aucune sortie audio trouvée." : "Aucun micro trouvé.";
+            error = loopback ? T("Aucune sortie audio trouvée.", "No audio output found.") : T("Aucun micro trouvé.", "No microphone found.");
             return null;
         }
         try

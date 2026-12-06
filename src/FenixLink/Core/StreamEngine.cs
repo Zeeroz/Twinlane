@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,6 +6,8 @@ using FenixLink.Audio;
 using FenixLink.Capture;
 using FenixLink.Ndi;
 using FenixLink.Util;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Core;
 
@@ -69,7 +71,7 @@ public sealed class StreamEngine : IDisposable
     {
         if (_running) return;
         if (!NdiLib.TryInitialize())
-            throw new InvalidOperationException("Runtime NDI® introuvable. Installe le « NDI 6 Runtime » gratuit puis relance FenixLink.");
+            throw new InvalidOperationException(T("Runtime NDI® introuvable. Installe le « NDI 6 Runtime » gratuit puis relance FenixLink.", "NDI® Runtime not found. Install the free “NDI 6 Runtime”, then restart FenixLink."));
 
         _display = display;
         _fps = Math.Clamp(s.Fps, 10, 240);

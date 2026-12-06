@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Vortice.DXGI;
 
+using static FenixLink.Util.Loc;
+
 namespace FenixLink.Capture;
 
 public sealed record DisplayInfo(
@@ -17,7 +19,7 @@ public sealed record DisplayInfo(
     bool IsPrimary)
 {
     public string Label =>
-        $"{Index} · {FriendlyName} · {Width}×{Height}{(IsPrimary ? " · principal" : "")}";
+        $"{Index} · {FriendlyName} · {Width}×{Height}{(IsPrimary ? T(" · principal", " · primary") : "")}";
 
     public override string ToString() => Label;
 }
@@ -164,7 +166,7 @@ internal static class MonitorNames
 
             var name = tgt.monitorFriendlyDeviceName;
             if (string.IsNullOrWhiteSpace(name))
-                name = tgt.outputTechnology == 0x80000000 ? "Écran intégré" : "Moniteur";
+                name = tgt.outputTechnology == 0x80000000 ? T("Écran intégré", "Built-in display") : T("Moniteur", "Monitor");
             map[src.viewGdiDeviceName] = name;
         }
         return map;

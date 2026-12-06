@@ -52,6 +52,9 @@ public sealed class AppSettings
     /// <summary>Cherche une nouvelle version sur GitHub au lancement puis toutes les 6 h (rien n'est installé sans clic).</summary>
     public bool CheckUpdates { get; set; } = true;
 
+    /// <summary>Langue de l'interface : "fr", "en" ou "" (automatique).</summary>
+    public string Language { get; set; } = "";
+
     public bool AutoStartStream { get; set; }
     public bool StartMinimized { get; set; }
     public bool CloseToTray { get; set; } = true;

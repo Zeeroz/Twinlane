@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,6 +6,8 @@ using FenixLink.Audio;
 using FenixLink.Link;
 
 using FenixLink.Util;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Core;
 
@@ -202,11 +204,11 @@ public sealed class LinkService : IDisposable
             var r = _receiver;
             if (r == null) return null;
             if (r.Error != null) return r.Error;
-            if (r.Receiving && r.Source != null) return $"Retour : {_discovery.NameOf(r.Source) ?? r.Source.ToString()} · {r.LatencyMs:0} ms";
+            if (r.Receiving && r.Source != null) return T("Retour : ", "Return: ") + $"{_discovery.NameOf(r.Source) ?? r.Source.ToString()} · {r.LatencyMs:0} ms";
             var streams = _discovery.Peers(PcRole.Stream);
             return streams.Count > 0
-                ? $"Retour : {streams[0].Machine} trouvé, partage en pause"
-                : "Retour : en attente du PC de stream…";
+                ? T($"Retour : {streams[0].Machine} trouvé, partage en pause", $"Return: {streams[0].Machine} found, sharing paused")
+                : T("Retour : en attente du PC de stream…", "Return: waiting for the streaming PC…");
         }
     }
 
@@ -219,10 +221,10 @@ public sealed class LinkService : IDisposable
             var m = _micSender;
             if (m != null)
             {
-                if (m.Error != null) return "Micro : " + m.Error;
-                return m.Targets.Length > 0 ? "Micro envoyé à " + string.Join(", ", m.Targets) : "Micro : connexion…";
+                if (m.Error != null) return T("Micro : ", "Mic: ") + m.Error;
+                return m.Targets.Length > 0 ? T("Micro envoyé à ", "Mic sent to ") + string.Join(", ", m.Targets) : T("Micro : connexion…", "Mic: connecting…");
             }
-            if (_micSenderError != null) return "Micro : " + _micSenderError;
+            if (_micSenderError != null) return T("Micro : ", "Mic: ") + _micSenderError;
             return null;
         }
     }
@@ -234,10 +236,10 @@ public sealed class LinkService : IDisposable
         get
         {
             var t = _sender;
-            if (t == null) return "Partage en pause";
+            if (t == null) return T("Partage en pause", "Sharing paused");
             if (t.Error != null) return t.Error;
             var targets = t.Targets;
-            return targets.Length > 0 ? "Envoyé à " + string.Join(", ", targets) : "En attente du PC de jeu…";
+            return targets.Length > 0 ? T("Envoyé à ", "Sent to ") + string.Join(", ", targets) : T("En attente du PC de jeu…", "Waiting for the gaming PC…");
         }
     }
 
@@ -246,15 +248,15 @@ public sealed class LinkService : IDisposable
     {
         get
         {
-            if (!_s.ReceiveMic) return "Micro du PC de jeu désactivé";
+            if (!_s.ReceiveMic) return T("Micro du PC de jeu désactivé", "Gaming PC mic turned off");
             if (_vbCableMissing) return ""; // l'encart « VB-CABLE n'est pas installé » s'affiche à la place
             var m = _micReceiver;
             if (m == null) return "";
             if (m.Error != null) return m.Error;
-            string into = m.DeviceName ?? "la sortie choisie";
+            string into = m.DeviceName ?? T("la sortie choisie", "the chosen output");
             return m.Receiving && m.Source != null
-                ? $"Micro de {_discovery.NameOf(m.Source) ?? m.Source.ToString()} → {into} · {m.LatencyMs:0} ms"
-                : $"En attente du micro du PC de jeu → {into}";
+                ? T("Micro de ", "Mic from ") + $"{_discovery.NameOf(m.Source) ?? m.Source.ToString()} → {into} · {m.LatencyMs:0} ms"
+                : T("En attente du micro du PC de jeu → ", "Waiting for the gaming PC mic → ") + into;
         }
     }
 

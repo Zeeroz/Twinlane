@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -12,6 +12,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using FenixLink.Util;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Audio;
 
@@ -34,7 +36,7 @@ internal static class VbCableInstaller
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("FenixLink");
 
-        progress.Report("Téléchargement de VB-CABLE…");
+        progress.Report(T("Téléchargement de VB-CABLE…", "Downloading VB-CABLE…"));
         string zipUrl = FallbackZipUrl;
         try
         {
@@ -57,17 +59,17 @@ internal static class VbCableInstaller
         Log.Info("VB-CABLE : paquet " + zipUrl);
         var setup = PickSetup(extract) ?? throw new InvalidOperationException("Programme d'installation introuvable dans le paquet VB-CABLE.");
 
-        progress.Report("Vérification de la signature…");
+        progress.Report(T("Vérification de la signature…", "Checking the signature…"));
         VerifySignature(setup);
 
-        progress.Report("Installation de VB-CABLE (accepte la demande de Windows)…");
+        progress.Report(T("Installation de VB-CABLE (accepte la demande de Windows)…", "Installing VB-CABLE (accept the Windows prompt)…"));
         try
         {
             // Installation silencieuse ; si le câble n'apparaît pas, on ouvre l'installateur normal.
             if (await RunElevatedAsync(setup, "-i -h", ct) && await WaitForCableAsync(TimeSpan.FromSeconds(15), ct))
                 return Result.Installed;
 
-            progress.Report("Clique sur « Install Driver » dans la fenêtre VB-CABLE…");
+            progress.Report(T("Clique sur « Install Driver » dans la fenêtre VB-CABLE…", "Click “Install Driver” in the VB-CABLE window…"));
             await RunElevatedAsync(setup, "", ct);
             return await WaitForCableAsync(TimeSpan.FromSeconds(10), ct) ? Result.Installed : Result.InstallerOpened;
         }
@@ -118,7 +120,7 @@ internal static class VbCableInstaller
     /// <summary>Refuse de lancer en administrateur un fichier qui ne serait pas signé par VB-Audio.</summary>
     internal static void VerifySignature(string file)
     {
-        if (!IsTrusted(file)) throw new InvalidOperationException("Signature du programme VB-CABLE invalide : installation annulée.");
+        if (!IsTrusted(file)) throw new InvalidOperationException(T("Signature du programme VB-CABLE invalide : installation annulée.", "Invalid VB-CABLE installer signature: installation cancelled."));
         string subject;
         try
         {
@@ -126,9 +128,9 @@ internal static class VbCableInstaller
             subject = X509Certificate.CreateFromSignedFile(file).Subject;
 #pragma warning restore SYSLIB0057
         }
-        catch { throw new InvalidOperationException("Programme VB-CABLE non signé : installation annulée."); }
+        catch { throw new InvalidOperationException(T("Programme VB-CABLE non signé : installation annulée.", "VB-CABLE installer is not signed: installation cancelled.")); }
         if (!subject.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase) && !subject.Contains("Burel", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Le programme VB-CABLE n'est pas signé par VB-Audio (" + subject + ") : installation annulée.");
+            throw new InvalidOperationException(T("Le programme VB-CABLE n'est pas signé par VB-Audio (", "The VB-CABLE installer is not signed by VB-Audio (") + subject + T(") : installation annulée.", "): installation cancelled."));
     }
 
     // WinVerifyTrust : chaîne de certificats valide et fichier intact.

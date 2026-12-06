@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using Forms = System.Windows.Forms;
+using static FenixLink.Util.Loc;
 
 namespace FenixLink;
 
@@ -22,16 +23,16 @@ internal sealed class TrayIcon : IDisposable
         catch { /* repli ci-dessous */ }
 
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Ouvrir", null, (_, _) => open());
-        _toggle = new Forms.ToolStripMenuItem("Passer en direct", null, (_, _) => toggleStream());
+        menu.Items.Add(T("Ouvrir", "Open"), null, (_, _) => open());
+        _toggle = new Forms.ToolStripMenuItem(T("Passer en direct", "Go live"), null, (_, _) => toggleStream());
         menu.Items.Add(_toggle);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Quitter", null, (_, _) => exit());
+        menu.Items.Add(T("Quitter", "Quit"), null, (_, _) => exit());
 
         _icon = new Forms.NotifyIcon
         {
             Icon = ico ?? SystemIcons.Application,
-            Text = "FenixLink : hors ligne",
+            Text = T("FenixLink : hors ligne", "FenixLink: offline"),
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -42,12 +43,12 @@ internal sealed class TrayIcon : IDisposable
     {
         if (role == Core.PcRole.Stream)
         {
-            _icon.Text = live ? "FenixLink : son partagé" : "FenixLink : partage en pause";
-            _toggle.Text = live ? "Mettre le partage en pause" : "Partager le son";
+            _icon.Text = live ? T("FenixLink : son partagé", "FenixLink: audio shared") : T("FenixLink : partage en pause", "FenixLink: sharing paused");
+            _toggle.Text = live ? T("Mettre le partage en pause", "Pause sharing") : T("Partager le son", "Share audio");
             return;
         }
-        _icon.Text = live ? "FenixLink : en direct" : "FenixLink : hors ligne";
-        _toggle.Text = live ? "Couper le direct" : "Passer en direct";
+        _icon.Text = live ? T("FenixLink : en direct", "FenixLink: live") : T("FenixLink : hors ligne", "FenixLink: offline");
+        _toggle.Text = live ? T("Couper le direct", "Stop streaming") : T("Passer en direct", "Go live");
     }
 
     public void NotifyHidden()
@@ -55,7 +56,7 @@ internal sealed class TrayIcon : IDisposable
         if (_hintShown) return;
         _hintShown = true;
         _icon.ShowBalloonTip(3000, "FenixLink",
-            "FenixLink reste ouvert en arrière-plan.",
+            T("FenixLink reste ouvert en arrière-plan.", "FenixLink keeps running in the background."),
             Forms.ToolTipIcon.Info);
     }
 

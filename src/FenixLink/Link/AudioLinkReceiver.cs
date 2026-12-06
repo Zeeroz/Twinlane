@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
@@ -7,6 +7,8 @@ using System.Threading;
 using FenixLink.Audio;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+
+using static FenixLink.Util.Loc;
 
 namespace FenixLink.Link;
 
@@ -62,7 +64,7 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     public AudioLinkReceiver(int port, MMDevice? device, string threadName)
     {
         try { _socket.Bind(new IPEndPoint(IPAddress.Any, port)); }
-        catch (Exception ex) { Error = $"Port {port} indisponible : {ex.Message}"; }
+        catch (Exception ex) { Error = T($"Port {port} indisponible : ", $"Port {port} unavailable: ") + ex.Message; }
 
         _device = device;
         if (_device != null)
