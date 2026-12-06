@@ -1,7 +1,7 @@
 # Publie une release quand on pousse une étiquette de version :
 #   git tag v1.2.0
 #   git push origin v1.2.0
-# La release contient FenixLink.exe et FenixLink.exe.sha256, que FenixLink utilise pour se mettre à jour.
+# La release contient FenixLink-Setup.exe et FenixLink-Setup.exe.sha256, que FenixLink utilise pour se mettre à jour.
 name: Release
 
 on:
@@ -21,6 +21,10 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Installer Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
       - name: Compiler
         shell: pwsh
         run: ./build.ps1 -Version "${{ github.ref_name }}"
@@ -29,6 +33,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/FenixLink.exe
-            dist/FenixLink.exe.sha256
+            dist/FenixLink-Setup.exe
+            dist/FenixLink-Setup.exe.sha256
           generate_release_notes: true

@@ -1,136 +1,151 @@
 # FenixLink
 
-FenixLink envoie l'écran et le son d'un PC de jeu vers un PC de stream, sur le réseau local, sous forme de source NDI. Le PC de stream récupère la source dans OBS et s'occupe de l'encodage et de la diffusion. Aucune carte d'acquisition n'est nécessaire.
+**English** · [Français](README.fr.md)
 
-Gratuit, sans compte.
+FenixLink sends a gaming PC's screen and audio to a streaming PC over the local network, as an NDI source. The streaming PC picks the source up in OBS and handles encoding and broadcasting. No capture card needed.
+
+Free, no account. Interface in English and French.
 
 ## Installation
 
-PC de jeu :
+Download `FenixLink-Setup.exe` from the [latest release](https://github.com/Zeeroz/FenixLink/releases/latest) and run it. It installs for the current user, without administrator rights (`%LocalAppData%\Programs\FenixLink`), with a Start menu shortcut. Uninstall from Settings > Apps; settings stay in `%AppData%\FenixLink`.
 
-1. Installer le NDI 6 Runtime : https://ndi.video/tools/
-2. Lancer `FenixLink.exe`, choisir l'écran, cliquer sur « Passer en direct ».
-3. Autoriser FenixLink dans le pare-feu Windows (réseaux privés) si Windows le demande.
+Gaming PC:
 
-PC de stream :
+1. Install the NDI 6 Runtime: https://ndi.video/tools/
+2. Install and open FenixLink, pick the display, click "Go live".
+3. Allow FenixLink through Windows Firewall (private networks) if Windows asks.
 
-1. Installer OBS, le NDI 6 Runtime et le plugin DistroAV : https://github.com/DistroAV/DistroAV/releases
-2. Dans OBS, ajouter une source NDI et choisir `NOM-DU-PC (FenixLink)`.
+Streaming PC:
 
-Les deux PC doivent être sur le même réseau. Une connexion Ethernet gigabit est recommandée.
+1. Install OBS, the NDI 6 Runtime and the DistroAV plugin: https://github.com/DistroAV/DistroAV/releases
+2. In OBS, add an NDI source and pick `PC-NAME (FenixLink)`.
 
-## Son du PC de stream dans le casque
+Both PCs must be on the same network. Gigabit Ethernet is recommended.
 
-Pour entendre Discord, Spotify, etc. lancés sur le PC de stream :
+## Language
 
-1. Installer aussi FenixLink sur le PC de stream, et dans « Plus de réglages », choisir « PC de stream ».
-2. Sur le PC de jeu, laisser la ligne « PC de stream » activée.
+FenixLink uses the language picked in the installer, otherwise Windows' language (French if Windows is in French, English otherwise). To change it: "More settings" > "Language". FenixLink restarts right away (or at next launch if it is live). Logs stay in French.
 
-Les deux PC se trouvent tout seuls sur le réseau (ports UDP 47810 à 47812, autoriser FenixLink dans le pare-feu sur les réseaux privés). Le son d'OBS est exclu côté PC de stream, et FenixLink n'est jamais recapturé côté PC de jeu : pas d'écho, et le son renvoyé ne repart pas dans le flux. Nécessite Windows 10 version 2004 ou plus récent.
+## Streaming PC audio in the headset
 
-Le micro part par défaut sur une source NDI séparée, `NOM-DU-PC (FenixLink Micro)`, pour pouvoir le régler à part dans OBS.
+To hear Discord, Spotify, etc. running on the streaming PC:
 
-## Micro du PC de jeu dans Discord (PC de stream)
+1. Install FenixLink on the streaming PC too, and in "More settings" pick "Streaming PC".
+2. On the gaming PC, leave the "Stream PC" row turned on.
 
-Le micro reste branché sur le PC de jeu et Discord tourne sur le PC de stream :
+The two PCs find each other on the network (UDP ports 47810 to 47812; allow FenixLink through the firewall on private networks). OBS audio is excluded on the streaming PC, and FenixLink is never recaptured on the gaming PC: no echo, and the returned audio never ends up in the stream. Requires Windows 10 version 2004 or later.
 
-1. Sur le PC de stream, dans FenixLink (en « PC de stream »), cliquer sur « Installer VB-CABLE ». FenixLink télécharge le paquet officiel depuis vb-audio.com, vérifie qu'il est signé par VB-Audio, puis l'installe (Windows demande l'autorisation). Redémarrer si Discord ne voit pas le câble.
-2. FenixLink joue alors le micro du joueur dans « CABLE Input ».
-3. Dans Discord : Paramètres > Voix et vidéo > Périphérique d'entrée : « CABLE Output ».
+By default the mic goes out on a separate NDI source, `PC-NAME (FenixLink Micro)`, so it can be adjusted on its own in OBS.
 
-VB-CABLE est un donationware de VB-Audio (www.vb-cable.com) : gratuit pour un usage personnel, licence à acheter pour un usage professionnel.
+## Gaming PC mic in Discord (streaming PC)
 
-Le tampon de réception est adaptatif : il démarre à 10 ms, grandit de 5 ms à chaque coupure et redescend après 20 s sans coupure. Le retard ajouté par la réception est affiché dans FenixLink (20 ms sur un réseau filaire sans à-coups).
+The mic stays plugged into the gaming PC while Discord runs on the streaming PC:
 
-Autres options si l'on veut encore mieux :
+1. On the streaming PC, in FenixLink (as "Streaming PC"), click "Install VB-CABLE". FenixLink downloads the official package from vb-audio.com, checks that it is signed by VB-Audio, then installs it (Windows asks for permission). Restart if Discord does not see the cable.
+2. FenixLink then plays the player's mic into "CABLE Input".
+3. In Discord: Settings > Voice & Video > Input Device: "CABLE Output".
 
-- Une interface audio à deux ports USB (RØDECaster Pro II, RØDE Streamer X…) branche le micro aux deux PC sans aucun logiciel ni latence ajoutée.
-- Lancer Discord sur le PC de jeu supprime toute latence de voix, au prix d'un peu de CPU et de GPU (désactiver l'overlay de Discord).
+VB-CABLE is donationware by VB-Audio (www.vb-cable.com): free for personal use, a license is required for professional use.
 
-Le micro n'est ouvert sur le PC de jeu que lorsqu'un PC de stream le demande. FenixLink exclut sa propre lecture de la capture du PC de stream : le joueur ne s'entend pas parler dans son casque. Si OBS tourne aussi, FenixLink capture alors chaque application séparément (Discord, Spotify, navigateur…) en laissant OBS et lui-même de côté.
+The receive buffer is adaptive: it starts at 10 ms, grows by 5 ms on each dropout and shrinks back after 20 s without dropouts. The delay added by reception is shown in FenixLink (20 ms on a steady wired network).
 
-## Impact sur le PC de jeu
+Other options for even better results:
 
-- Image : capture, réduction et conversion faites sur le GPU, environ 0,2 % de CPU. Quand l'écran ne change pas, la dernière image est renvoyée sans aucun travail GPU.
-- L'encodage NDI (SpeedHQ, fait sur le CPU par le runtime NDI) reste la principale dépense : son coût suit le nombre de pixels par seconde, donc 1080p60 coûte environ deux fois moins que 1440p60. Quand l'écran est immobile, les images identiques ne sont plus réencodées (une toutes les 250 ms pour garder la source active).
-- Mesuré avec NDI 6.4 et un récepteur connecté (processeur 16 threads, RTX 2070 SUPER, jeu lancé) : en 1080p60, FenixLink entier (capture, conversion, encodage NDI, audio) utilise 10 à 25 % d'un cœur, soit 1 à 1,5 % du processeur, et 2 % du GPU. Encoder sur le GPU (NVENC) ne ferait gagner qu'environ 1 % de CPU.
-- « Priorité au jeu » (activé par défaut, dans « Plus de réglages ») : la capture passe à la priorité GPU la plus basse (-7) et tout FenixLink, encodage NDI compris, passe sous les programmes normaux. Si le PC sature, c'est l'image envoyée à OBS qui saccade, jamais le jeu. Le son garde son boost multimédia Windows pour ne pas craquer.
-- Mesurer sur sa machine : `FenixLink.exe --ndiperf C:\dossier\de\sortie`
-- FenixLink suit déjà les recommandations de NDI : conversion des couleurs sur le GPU, envoi en UYVY (format natif de NDI) et envoi asynchrone.
-- Audio : un réveil toutes les 10 ms, sans modifier la résolution d'horloge de Windows. Le micro vers Discord part directement depuis la capture, sans thread supplémentaire.
-- Réception du son du PC de stream sans allocation mémoire, tampon adaptatif à partir de 10 ms et sortie audio de 10 ms.
-- L'interface ne se met plus à jour quand la fenêtre est réduite ou cachée dans la zone de notification.
-- Le son du jeu n'est jamais retardé : FenixLink le capture sans s'intercaler entre le jeu et le casque.
+- An audio interface with two USB ports (RØDECaster Pro II, RØDE Streamer X…) connects the mic to both PCs with no software and no added latency.
+- Running Discord on the gaming PC removes all voice latency, at the cost of a little CPU and GPU (turn off Discord's overlay).
 
-Diagnostic du lien audio (joue un bip très faible) :
+The mic is only opened on the gaming PC when a streaming PC asks for it. FenixLink excludes its own playback from the streaming PC's capture: the player does not hear themselves in their headset. If OBS is running as well, FenixLink captures each application separately (Discord, Spotify, browser…), leaving OBS and itself out.
+
+## Impact on the gaming PC
+
+- Picture: capture, scaling and conversion run on the GPU, about 0.2% CPU. When the screen does not change, the last frame is resent with no GPU work at all.
+- NDI encoding (SpeedHQ, done on the CPU by the NDI runtime) is the main cost: it scales with pixels per second, so 1080p60 costs about half as much as 1440p60. When the screen is still, identical frames are no longer re-encoded (one every 250 ms keeps the source alive).
+- Measured with NDI 6.4 and one connected receiver (16-thread CPU, RTX 2070 SUPER, game running): at 1080p60, all of FenixLink (capture, conversion, NDI encoding, audio) uses 10 to 25% of one core, i.e. 1 to 1.5% of the CPU, and 2% of the GPU. Encoding on the GPU (NVENC) would only save about 1% CPU.
+- "Game priority" (on by default, in "More settings"): capture drops to the lowest GPU priority (-7) and all of FenixLink, NDI encoding included, runs below normal programs. If the PC is maxed out, the picture sent to OBS stutters, never the game. Audio keeps its Windows multimedia boost so it does not crackle.
+- Measure on your own machine: `FenixLink.exe --ndiperf C:\output\folder`
+- FenixLink already follows NDI's recommendations: color conversion on the GPU, UYVY output (NDI's native format) and asynchronous sending.
+- Audio: one wake-up every 10 ms, without changing Windows' timer resolution. The mic for Discord is sent straight from the capture callback, with no extra thread.
+- Streaming PC audio is received without memory allocations, with an adaptive buffer from 10 ms and a 10 ms audio output.
+- The interface stops updating while the window is minimized or hidden in the notification area.
+- Game audio is never delayed: FenixLink captures it without sitting between the game and the headset.
+
+Audio link diagnostics (plays a very quiet beep):
 
 ```powershell
-dist\FenixLink.exe --linktest C:\dossier\de\sortie
+FenixLink.exe --linktest C:\output\folder
 ```
 
-## Réglages
+## Settings
 
-| Réglage | Valeurs |
+| Setting | Values |
 |---|---|
-| Résolution de sortie | Native, 2160p, 1440p, 1080p, 900p, 720p |
-| Fréquence | 30, 50, 60, 120, 144 i/s |
-| Audio | Son du PC et micro, volume séparé |
-| Options | Lancement avec Windows, démarrage automatique, zone de notification |
+| Output resolution | Native, 2160p, 1440p, 1080p, 900p, 720p |
+| Frame rate | 30, 50, 60, 120, 144 fps |
+| Audio | PC audio and mic, separate volume |
+| Options | Start with Windows, go live on launch, notification area, language |
 
-Les réglages sont enregistrés dans `%AppData%\FenixLink\settings.json`.
+Settings are saved in `%AppData%\FenixLink\settings.json`.
 
-## Journaux
+## Logs
 
-FenixLink écrit un journal dans `%AppData%\FenixLink\logs` (un fichier par jour, 7 jours gardés, 10 Mo maximum par jour) : démarrage, réglages, état du direct, bilan toutes les minutes (images, retards, récepteurs), découverte des PC, audio, erreurs. Bouton « Ouvrir les journaux » dans « Plus de réglages ». L'écriture se fait sur un thread à part en basse priorité, jamais depuis la capture ou l'audio.
+FenixLink writes a log in `%AppData%\FenixLink\logs` (one file per day, kept 7 days, 10 MB max per day): startup, settings, stream state, a summary every minute (frames, delays, receivers), PC discovery, audio, errors. "Open logs" button in "More settings". Writing happens on a separate low-priority thread, never from capture or audio.
 
-## Mises à jour
+## Updates
 
-FenixLink regarde la dernière release GitHub au lancement puis toutes les 6 heures (désactivable). Si une version plus récente existe, un bandeau propose de l'installer : rien ne se fait sans clic, ni pendant un direct. Le fichier téléchargé est vérifié avec son empreinte SHA-256 avant de remplacer l'exe, puis FenixLink redémarre.
+FenixLink checks the latest GitHub release at launch and then every 6 hours (can be turned off). If a newer version exists, a banner offers to install it: nothing happens without a click, nor while live. The downloaded installer is checked against its SHA-256 checksum, then run silently: it waits for FenixLink to close, replaces the exe and restarts FenixLink.
 
-Le dépôt se règle dans `src/FenixLink/Core/Updater.cs` (`DefaultRepository`).
+The repository is set in `src/FenixLink/Core/Updater.cs` (`DefaultRepository`).
 
-Publier une version :
+Publishing a version:
 
 ```powershell
 git tag v1.2.0
 git push origin v1.2.0
 ```
 
-Le workflow `.github/workflows/release.yml` compile et crée la release avec `FenixLink.exe` et `FenixLink.exe.sha256`. Sans GitHub Actions, `build.ps1 -Version 1.2.0` produit les deux fichiers à joindre à la release à la main.
+The `.github/workflows/release.yml` workflow builds FenixLink and the installer, then creates the release with `FenixLink-Setup.exe` and `FenixLink-Setup.exe.sha256`. Without GitHub Actions, `build.ps1 -Version 1.2.0` produces both files to attach to the release by hand.
 
-## Compilation
+## Building
+
+Requirement: Inno Setup 6 for the installer (`winget install JRSoftware.InnoSetup`). The script installs the .NET 10 SDK locally if it is missing.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Produit `dist\FenixLink.exe` (autonome, .NET inclus). Le script installe le SDK .NET 10 en local s'il est absent.
+Produces `dist\FenixLink.exe` (self-contained, .NET included), `dist\FenixLink-Setup.exe` and its checksum. `-NoInstaller` builds the exe only. The installer script is `installer\FenixLink.iss`.
 
-Diagnostic sans NDI (capture, conversion, audio) :
+Diagnostics without NDI (capture, conversion, audio):
 
 ```powershell
-dist\FenixLink.exe --selftest C:\dossier\de\sortie
+dist\FenixLink.exe --selftest C:\output\folder
 ```
 
-## Fonctionnement
+## How it works
 
-- Capture : DXGI Desktop Duplication.
-- Un pixel shader réduit l'image, ajoute le curseur et la convertit en UYVY (BT.709), le format natif de NDI.
-- Trois textures de lecture en anneau : le CPU lit l'image précédente pendant que le GPU prépare la suivante.
-- Audio : WASAPI (sortie en boucle et micro), converti en stéréo 48 kHz et envoyé par blocs de 10 ms.
-- Le runtime NDI est chargé dynamiquement. Aucune DLL NDI n'est redistribuée.
+- Capture: DXGI Desktop Duplication.
+- A pixel shader scales the picture, draws the cursor and converts to UYVY (BT.709), NDI's native format.
+- Three staging textures in a ring: the CPU reads the previous frame while the GPU prepares the next one.
+- Audio: WASAPI (loopback output and mic), converted to 48 kHz stereo and sent in 10 ms blocks.
+- The NDI runtime is loaded dynamically. No NDI DLL is redistributed.
+- Interface text: written as French/English pairs where it is used (`T("…", "…")` in code, `{l:Tr '…', '…'}` in XAML, see `Util/Loc.cs`).
 
-| Dossier | Contenu |
+| Folder | Contents |
 |---|---|
-| `Capture/` | Énumération des écrans, capture, shaders |
-| `Audio/` | Capture WASAPI, rééchantillonnage, mixage |
-| `Ndi/` | Chargement du runtime, émission |
-| `Core/` | Moteur, réglages, diagnostic |
+| `Capture/` | Display enumeration, capture, shaders |
+| `Audio/` | WASAPI capture, resampling, mixing, VB-CABLE |
+| `Link/` | PC discovery, audio link between the two PCs |
+| `Ndi/` | Runtime loading, sending |
+| `Core/` | Engine, settings, updates, diagnostics |
+| `Util/` | Logs, language, timers |
+| `installer/` | Inno Setup script |
 
-## Limites
+## Limitations
 
-- Les écrans en mode portrait ne sont pas redressés.
-- Les écrans HDR sont envoyés en SDR.
-- Sur le PC de stream, une application qui commence à jouer du son peut être prise avec une à deux secondes de retard quand OBS et le micro VB-CABLE sont actifs en même temps.
+- Portrait displays are not rotated.
+- HDR displays are sent as SDR.
+- On the streaming PC, an application that starts playing audio may be picked up one to two seconds late when OBS and the VB-CABLE mic are active at the same time.
+- The installer and the exe are not code-signed: Windows SmartScreen may show "Windows protected your PC" on first launch ("More info" > "Run anyway").
 
-NDI® est une marque déposée de Vizrt NDI AB. FenixLink n'est pas affilié à Vizrt.
+NDI® is a registered trademark of Vizrt NDI AB. FenixLink is not affiliated with Vizrt.
