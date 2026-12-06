@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Vortice.DXGI;
+
+namespace FenixLink.Capture;
+
+public sealed record DisplayInfo(
+    string DeviceName,
+    string FriendlyName,
+    string AdapterName,
+    int Index,
+    int Left,
+    int Top,
+    int Width,
+    int Height,
+    bool IsPrimary)
+{
+    public string Label =>
+        $"{Index} · {FriendlyName} · {Width}×{Height}{(IsPrimary ? " · principal" : "")}";
+
+    public override string ToString() => Label;
+}
+
+public static class DisplayEnumerator
+{
+    public static List<DisplayInfo> Enumerate()
+    {
+        var result = new List<DisplayInfo>();
+        Dictionary<string, string> friendly;
+        try { friendly = MonitorNames.Get(); }
+        catch { friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+
+        using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        var index = 1;
+        for (uint a = 0; factory.EnumAdapters1(a, out IDXGIAdapter1? adapter).Success; a++)
+        {
+            using (adapter)
+            {
+                var adesc = adapter!.Description1;
+                if ((adesc.Flags & AdapterFlags.Software) != 0) continue;
+
+                for (uint o = 0; adapter.EnumOutputs(o, out IDXGIOutput? output).Success; o++)
+                {
+                    using (output)
+                    {
+                        var d = output!.Description;
+                        if (!d.AttachedToDesktop) continue;
+                        var r = d.DesktopCoordinates;
+                        var name = friendly.TryGetValue(d.DeviceName, out var fn) && !string.IsNullOrWhiteSpace(fn)
+                            ? fn
+                            : "Moniteur";
+                        result.Add(new DisplayInfo(
+                            d.DeviceName,
+                            name,
+                            adesc.Description,
+                            index++,
+                            r.Left,
+                            r.Top,
+                            r.Right - r.Left,
+                            r.Bottom - r.Top,
+                            r.Left == 0 && r.Top == 0));
+                    }
+                }
+            }
+        }
+
+        // Principal en premier, puis de gauche à droite.
+        result.Sort((x, y) =>
+        {
+            if (x.IsPrimary != y.IsPrimary) return x.IsPrimary ? -1 : 1;
+            return x.Left != y.Left ? x.Left.CompareTo(y.Left) : x.Top.CompareTo(y.Top);
+        });
+        for (var i = 0; i < result.Count; i++) result[i] = result[i] with { Index = i + 1 };
+        return result;
+    }
+}
+
+/// <summary>Noms commerciaux des moniteurs (ex. « DELL U2720Q ») via l'API DisplayConfig.</summary>
+internal static class MonitorNames
+{
+    private const uint QDC_ONLY_ACTIVE_PATHS = 0x2;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PATH_SOURCE_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PATH_TARGET_INFO
+    {
+        public LUID adapterId; public uint id; public uint modeInfoIdx; public uint outputTechnology;
+        public uint rotation; public uint scaling; public uint refreshNum; public uint refreshDen;
+        public uint scanLineOrdering; public int targetAvailable; public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PATH_INFO { public PATH_SOURCE_INFO sourceInfo; public PATH_TARGET_INFO targetInfo; public uint flags; }
+
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    private struct MODE_INFO { public uint infoType; public uint id; public LUID adapterId; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HEADER { public uint type; public uint size; public LUID adapterId; public uint id; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SOURCE_DEVICE_NAME
+    {
+        public HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TARGET_DEVICE_NAME
+    {
+        public HEADER header;
+        public uint flags; public uint outputTechnology; public ushort edidManufactureId; public ushort edidProductCodeId;
+        public uint connectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
+    }
+
+    [DllImport("user32.dll")] private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes);
+    [DllImport("user32.dll")] private static extern int QueryDisplayConfig(uint flags, ref uint numPaths, [Out] PATH_INFO[] paths, ref uint numModes, [Out] MODE_INFO[] modes, IntPtr topologyId);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref SOURCE_DEVICE_NAME req);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref TARGET_DEVICE_NAME req);
+
+    public static Dictionary<string, string> Get()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out var np, out var nm) != 0) return map;
+        var paths = new PATH_INFO[np];
+        var modes = new MODE_INFO[nm];
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0) return map;
+
+        for (var i = 0; i < np; i++)
+        {
+            var src = new SOURCE_DEVICE_NAME
+            {
+                header = new HEADER
+                {
+                    type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size = (uint)Marshal.SizeOf<SOURCE_DEVICE_NAME>(),
+                    adapterId = paths[i].sourceInfo.adapterId,
+                    id = paths[i].sourceInfo.id,
+                },
+            };
+            if (DisplayConfigGetDeviceInfo(ref src) != 0) continue;
+
+            var tgt = new TARGET_DEVICE_NAME
+            {
+                header = new HEADER
+                {
+                    type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                    size = (uint)Marshal.SizeOf<TARGET_DEVICE_NAME>(),
+                    adapterId = paths[i].targetInfo.adapterId,
+                    id = paths[i].targetInfo.id,
+                },
+            };
+            if (DisplayConfigGetDeviceInfo(ref tgt) != 0) continue;
+
+            var name = tgt.monitorFriendlyDeviceName;
+            if (string.IsNullOrWhiteSpace(name))
+                name = tgt.outputTechnology == 0x80000000 ? "Écran intégré" : "Moniteur";
+            map[src.viewGdiDeviceName] = name;
+        }
+        return map;
+    }
+}
