@@ -147,6 +147,7 @@ struct FenixSource {
     std::string manualIp = "127.0.0.1";
     int manualPort = kFlDefaultPort;
     bool audioEnabled = true;
+    std::atomic<bool> configDirty{false};
 
     // État partagé entre thread réseau/décodeur et thread graphique OBS
     std::mutex frameMutex;
@@ -160,6 +161,8 @@ struct FenixSource {
     // Stats temps réel
     std::mutex statMutex;
     bool connected = false;
+    uint32_t statWidth = 0;
+    uint32_t statHeight = 0;
     std::string connectedLabel;
     FlVideoCodec lastCodec = FlVideoCodec::H264;
     bool hwAccel = false;
@@ -206,7 +209,7 @@ struct FenixSource {
 
     std::string formatStatus() {
         std::lock_guard<std::mutex> lk(statMutex);
-        if (!connected || width == 0) {
+        if (!connected || statWidth == 0) {
             return "En attente d'un PC FenixLink Direct sur le réseau local...";
         }
         char buf[256];
@@ -214,7 +217,7 @@ struct FenixSource {
         std::snprintf(buf, sizeof(buf),
                       "%s · %ux%u · %.0f fps · %s (%s) · %.1f ms (enc %.1f + LAN %.1f + déc %.1f)",
                       connectedLabel.c_str(),
-                      width, height, fps,
+                      statWidth, statHeight, fps,
                       lastCodec == FlVideoCodec::Av1 ? "AV1" : (lastCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
                       zeroCopy ? "D3D11 Zero-Copy" : (hwAccel ? "D3D11VA" : "CPU"),
                       totalMs, encodeMs, netMs, decodeMs);
@@ -328,12 +331,14 @@ private:
         auto fpsWindowStart = std::chrono::steady_clock::now();
         uint64_t fpsFrames = 0;
         uint32_t pingSeq = 0;
+        uint64_t nextAudioTsNs = 0;
 
         while (running.load()) {
             auto now = std::chrono::steady_clock::now();
 
-            // Abonnement + ping toutes les 1 s
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= 1000) {
+            // Abonnement + ping toutes les 1 s (ou immédiatement après un changement de réglage)
+            if (configDirty.exchange(false) ||
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= 1000) {
                 lastSub = now;
                 sockaddr_in nextAddr{};
                 std::string nextLabel;
@@ -404,13 +409,23 @@ private:
                     wantAudio = audioEnabled;
                 }
                 if (wantAudio && source && hdr.chunkIdx > 0 && payloadLen >= static_cast<size_t>(hdr.chunkIdx) * 4) {
+                    uint64_t nowNs = g_obs.os_gettime_ns();
+                    uint64_t blockNs = static_cast<uint64_t>(hdr.chunkIdx) * 1000000000ULL / 48000ULL;
+                    // Horloge audio monotone lissée : évite les micro-craquements dus à la gigue UDP,
+                    // tout en se recalant si l'écart dépasse 40 ms.
+                    if (nextAudioTsNs == 0 ||
+                        (nowNs > nextAudioTsNs && nowNs - nextAudioTsNs > 40000000ULL) ||
+                        (nextAudioTsNs > nowNs && nextAudioTsNs - nowNs > 40000000ULL)) {
+                        nextAudioTsNs = nowNs;
+                    }
                     obs_source_audio audio{};
                     audio.data[0] = payload;
                     audio.frames = hdr.chunkIdx;
                     audio.speakers = SPEAKERS_STEREO;
                     audio.format = AUDIO_FORMAT_16BIT;
                     audio.samples_per_sec = 48000;
-                    audio.timestamp = g_obs.os_gettime_ns();
+                    audio.timestamp = nextAudioTsNs;
+                    nextAudioTsNs += blockNs;
                     g_obs.obs_source_output_audio(source, &audio);
                 }
                 continue;
@@ -490,6 +505,8 @@ private:
                     double dt = std::chrono::duration<double>(tNow - fpsWindowStart).count();
                     std::lock_guard<std::mutex> lk(statMutex);
                     connected = true;
+                    statWidth = gf.width;
+                    statHeight = gf.height;
                     connectedLabel = targetLabel;
                     lastCodec = curCodec;
                     hwAccel = gf.hardwareAccelerated;
@@ -535,14 +552,17 @@ void fl_get_defaults(obs_data_t *settings) {
 
 void fl_update(void *data, obs_data_t *settings) {
     auto *src = static_cast<FenixSource *>(data);
-    std::lock_guard<std::mutex> lk(src->cfgMutex);
-    const char *h = g_obs.obs_data_get_string(settings, kPropHost);
-    const char *ip = g_obs.obs_data_get_string(settings, kPropManualIp);
-    src->hostChoice = (h && *h) ? h : "auto";
-    src->manualIp = (ip && *ip) ? ip : "127.0.0.1";
-    src->manualPort = static_cast<int>(g_obs.obs_data_get_int(settings, kPropManualPort));
-    if (src->manualPort <= 0 || src->manualPort > 65535) src->manualPort = kFlDefaultPort;
-    src->audioEnabled = g_obs.obs_data_get_bool(settings, kPropAudio);
+    {
+        std::lock_guard<std::mutex> lk(src->cfgMutex);
+        const char *h = g_obs.obs_data_get_string(settings, kPropHost);
+        const char *ip = g_obs.obs_data_get_string(settings, kPropManualIp);
+        src->hostChoice = (h && *h) ? h : "auto";
+        src->manualIp = (ip && *ip) ? ip : "127.0.0.1";
+        src->manualPort = static_cast<int>(g_obs.obs_data_get_int(settings, kPropManualPort));
+        if (src->manualPort <= 0 || src->manualPort > 65535) src->manualPort = kFlDefaultPort;
+        src->audioEnabled = g_obs.obs_data_get_bool(settings, kPropAudio);
+    }
+    src->configDirty.store(true);
 }
 
 void *fl_create(obs_data_t *settings, obs_source_t *source) {

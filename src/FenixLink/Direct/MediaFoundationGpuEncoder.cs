@@ -71,6 +71,7 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
     private static readonly Guid IID_IMFTransform = new(0xbf94c121, 0x5b05, 0x4e6f, 0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d);
     private static readonly Guid IID_IMFMediaEventGenerator = new(0x2cd0bd52, 0xbcd5, 0x4b89, 0xb6, 0x2c, 0xea, 0xdc, 0x0c, 0x03, 0x1e, 0x7d);
     private static readonly Guid IID_ICodecAPI = new(0x901db4c7, 0x31ce, 0x41a2, 0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda);
+    private static readonly Guid IID_IMFShutdown = new(0x97ec2ea4, 0x0dc1, 0x4939, 0x89, 0x80, 0x46, 0x70, 0xc9, 0x93, 0xc3, 0x33);
     private static readonly Guid IID_ID3D11Texture2D = new(0x6f15aaf2, 0xd208, 0x4e89, 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -661,6 +662,12 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
             {
                 MftProcessMessage(_mft, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
                 MftProcessMessage(_mft, MFT_MESSAGE_COMMAND_FLUSH, 0);
+                Guid iidShutdown = IID_IMFShutdown;
+                if (ComQueryInterface(_mft, ref iidShutdown, out IntPtr shutdown) >= 0 && shutdown != IntPtr.Zero)
+                {
+                    try { ((delegate* unmanaged[Stdcall]<IntPtr, int>)Vtbl(shutdown)[3])(shutdown); }
+                    finally { ComRelease(shutdown); }
+                }
             }
             catch { /* ignoré */ }
         }

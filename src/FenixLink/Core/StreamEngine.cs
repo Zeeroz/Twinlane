@@ -184,6 +184,7 @@ public sealed class StreamEngine : IDisposable
                         GpuName = cap.AdapterName;
 
                         var sender = _directSender!;
+                        DirectVideoCodec negotiatedCodec = _directCodec;
                         enc = GpuEncoderFactory.Create(
                             cap.Device, cap.AdapterName,
                             cap.OutputWidth, cap.OutputHeight,
@@ -191,10 +192,10 @@ public sealed class StreamEngine : IDisposable
                             (annexB, isKey, hasConfig, tsUs, encodeUs) =>
                             {
                                 sender.ReportEncodeDurationUs(encodeUs);
-                                sender.SendEncodedFrame(annexB, isKey, hasConfig, ActiveCodec, tsUs);
+                                sender.SendEncodedFrame(annexB, isKey, hasConfig, negotiatedCodec, tsUs);
                                 Interlocked.Increment(ref _framesSent);
                             });
-                        ActiveCodec = enc.Codec;
+                        negotiatedCodec = ActiveCodec = enc.Codec;
                         EncoderName = enc.EncoderName;
                         failures = 0;
                         next = sw.ElapsedTicks;
@@ -221,18 +222,16 @@ public sealed class StreamEngine : IDisposable
                         continue;
                     }
 
+                    // Cadencement exact : évite d'encoder à 240 FPS quand le jeu dépasse la fréquence cible (ex. 60 FPS),
+                    // tout en capturant la frame DXGI la plus fraîche (< 1 ms) à chaque échéance.
                     long now = sw.ElapsedTicks;
-                    uint waitMs = 1;
-                    if (next > now)
-                    {
-                        long remMs = (long)((next - now) * 1000 / Stopwatch.Frequency);
-                        waitMs = (uint)Math.Clamp(remMs, 1, 16);
-                    }
+                    if (next > now) timer.Wait((long)(next - now));
 
                     bool needIdr = _directSender.ConsumeIdrRequest();
                     bool needKeepAlive = sw.ElapsedTicks - lastSend >= keepAlive;
+                    uint captureWaitMs = (uint)Math.Clamp(1000 / _fps / 2, 1, 8);
 
-                    if (cap.CaptureNv12(waitMs, forceProduce: needIdr || needKeepAlive, out var nv12, out bool changed))
+                    if (cap.CaptureNv12(captureWaitMs, forceProduce: needIdr || needKeepAlive, out var nv12, out _))
                     {
                         long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
                         if (enc.EncodeTexture(nv12, tsUs, forceKeyFrame: needIdr))
@@ -245,20 +244,12 @@ public sealed class StreamEngine : IDisposable
                         Interlocked.Increment(ref _framesSkipped);
                     }
 
-                    // Cadencement minimal pour respecter la fréquence maximale demandée sans ajouter d'attente inutile.
+                    next += period;
                     now = sw.ElapsedTicks;
-                    if (now < next)
-                    {
-                        next += period;
-                    }
-                    else if (now - next > period * 2)
+                    if (now - next > period * 2)
                     {
                         Interlocked.Increment(ref _framesLate);
                         next = now + period;
-                    }
-                    else
-                    {
-                        next += period;
                     }
                 }
                 catch (CaptureLostException ex)

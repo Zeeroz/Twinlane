@@ -46,8 +46,14 @@ internal sealed class DirectVideoSender : IDisposable
     private long _packetsSent;
 
     public int Port { get; }
-    public int SubscriberCount => _targets.Length;
-    public bool HasSubscribers => _targets.Length > 0;
+    public int SubscriberCount
+    {
+        get { PruneIfNeeded(); return _targets.Length; }
+    }
+    public bool HasSubscribers
+    {
+        get { PruneIfNeeded(); return _targets.Length > 0; }
+    }
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long PacketsSent => Interlocked.Read(ref _packetsSent);
     public double AvgEncodeMs => Volatile.Read(ref _avgEncodeUs) / 1000.0;

@@ -82,6 +82,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
 
     private readonly ID3D11Texture2D[] _nv12Pool = new ID3D11Texture2D[PoolSize];
     private readonly ID3D11VideoProcessorOutputView[] _nv12OutViews = new ID3D11VideoProcessorOutputView[PoolSize];
+    private readonly VideoProcessorStream[] _vpStreams = new VideoProcessorStream[1];
     private int _poolIdx;
 
     private ID3D11VertexShader _vs = null!;
@@ -393,12 +394,12 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
         int slot = _poolIdx;
         _poolIdx = (_poolIdx + 1) % PoolSize;
 
-        var stream = new VideoProcessorStream
+        _vpStreams[0] = new VideoProcessorStream
         {
             Enable = true,
             InputSurface = vpInput,
         };
-        _videoCtx.VideoProcessorBlt(_vp, _nv12OutViews[slot], 0, 1, new[] { stream });
+        _videoCtx.VideoProcessorBlt(_vp, _nv12OutViews[slot], 0, 1, _vpStreams);
         _ctx.Flush();
 
         nv12Texture = _nv12Pool[slot];

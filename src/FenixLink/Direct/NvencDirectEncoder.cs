@@ -29,7 +29,8 @@ internal sealed unsafe class NvencDirectEncoder : IGpuVideoEncoder
 
     private readonly MediaFoundationGpuEncoder.FrameEncodedHandler _onFrame;
     private IntPtr _session;
-    private byte[] _outBuf = new byte[1024 * 1024];
+    private byte[] _outBuf = new byte[2 * 1024 * 1024];
+    private bool _retryIdrNext;
 
     public DirectVideoCodec Codec { get; }
     public string EncoderName { get; }
@@ -161,19 +162,22 @@ internal sealed unsafe class NvencDirectEncoder : IGpuVideoEncoder
 
         uint size;
         int isKey, encUs, rc;
+        bool wantIdr = forceKeyFrame || _retryIdrNext;
         fixed (byte* pOut = _outBuf)
         {
-            rc = _encode(_session, nv12Texture.NativePointer, timestampUs, forceKeyFrame ? 1 : 0,
+            rc = _encode(_session, nv12Texture.NativePointer, timestampUs, wantIdr ? 1 : 0,
                 pOut, (uint)_outBuf.Length, out size, out isKey, out encUs);
         }
 
         if (rc == -6 && size > _outBuf.Length)
         {
             _outBuf = new byte[Math.Max((int)size * 2, _outBuf.Length * 2)];
-            return false; // La frame suivante (ou IDR) aura assez de place.
+            _retryIdrNext = true;
+            return false;
         }
         if (rc != 0 || size == 0) return false;
 
+        _retryIdrNext = false;
         _onFrame(_outBuf.AsSpan(0, (int)size), isKey != 0, isKey != 0, timestampUs, encUs);
         return true;
     }

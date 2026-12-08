@@ -15,9 +15,9 @@
     <RootNamespace>FenixLink</RootNamespace>
     <ApplicationIcon>Assets\fenixlink.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <Product>FenixLink</Product>
-    <Description>Envoie l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3–5 ms) ou NDI, sans carte d'acquisition.</Description>
+    <Description>Diffuse l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3 ms), sans carte d'acquisition.</Description>
     <Copyright>FenixLink — logiciel libre et gratuit</Copyright>
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
