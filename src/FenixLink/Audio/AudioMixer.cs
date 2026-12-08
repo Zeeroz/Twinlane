@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using FenixLink.Direct;
 using FenixLink.Ndi;
 using FenixLink.Util;
 using NAudio.CoreAudioApi;
@@ -79,10 +80,12 @@ public static class AudioDevices
 /// </summary>
 internal sealed unsafe class AudioMixer : IDisposable
 {
-    private const int Block = AudioCaptureSource.SampleRate / 100; // 10 ms
+    // Blocs de 5 ms (240 trames @ 48 kHz) : basse latence, aligné sur le protocole Direct UDP.
+    private const int Block = DirectProtocol.AudioBlockFrames;
 
-    private readonly NdiSender _sender;
+    private readonly NdiSender? _sender;
     private readonly NdiSender? _micSender;
+    private readonly DirectVideoSender? _directSender;
     private readonly object _gate = new();
     private AudioCaptureSource? _system;
     private AudioCaptureSource? _mic;
@@ -99,6 +102,11 @@ internal sealed unsafe class AudioMixer : IDisposable
     {
         _sender = sender;
         _micSender = micSender;
+    }
+
+    public AudioMixer(DirectVideoSender directSender)
+    {
+        _directSender = directSender;
     }
 
     public void Configure(bool systemOn, string? systemId, float systemVol, bool micOn, string? micId, float micVol)
@@ -206,10 +214,24 @@ internal sealed unsafe class AudioMixer : IDisposable
                 }
                 for (int i = 0; i < Block; i++)
                 {
-                    planar[i] = SoftClip(left[i]);
-                    planar[Block + i] = SoftClip(right[i]);
+                    left[i] = SoftClip(left[i]);
+                    right[i] = SoftClip(right[i]);
                 }
-                fixed (float* p = planar) _sender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
+
+                if (_directSender != null)
+                {
+                    long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
+                    _directSender.SendAudio(left, right, Block, tsUs, isMic: false);
+                }
+                else if (_sender != null)
+                {
+                    for (int i = 0; i < Block; i++)
+                    {
+                        planar[i] = left[i];
+                        planar[Block + i] = right[i];
+                    }
+                    fixed (float* p = planar) _sender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
+                }
 
                 if (_micSender != null)
                 {

@@ -3,12 +3,24 @@ using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
 
+using FenixLink.Direct;
+
 namespace FenixLink.Core;
 
 public enum PcRole { Game, Stream }
+public enum TransportMode { Direct, Ndi }
 
 public sealed class AppSettings
 {
+    /// <summary>Mode de transport vidéo : Direct (GPU + UDP ~3–5 ms) ou NDI (DistroAV).</summary>
+    public TransportMode Transport { get; set; } = TransportMode.Direct;
+    public DirectVideoCodec DirectCodec { get; set; } = DirectVideoCodec.H264;
+    /// <summary>Débit vidéo en mode Direct (Mbps sur réseau local).</summary>
+    public int DirectBitrateMbps { get; set; } = 80;
+    public int DirectPort { get; set; } = DirectProtocol.DefaultPort;
+    /// <summary>Capture basse latence (évite le retard d'une image en mode NDI).</summary>
+    public bool LowLatencyCapture { get; set; } = true;
+
     public string DisplayDeviceName { get; set; } = "";
     /// <summary>Hauteur cible (0 = native).</summary>
     public int TargetHeight { get; set; } = 1080;

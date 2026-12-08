@@ -35,6 +35,7 @@ public sealed unsafe class DisplayCapturer : IDisposable
     }
 
     private readonly bool _showCursor;
+    private readonly bool _lowLatency;
     private ID3D11Device _device = null!;
     private ID3D11DeviceContext _ctx = null!;
     private IDXGIOutputDuplication? _dup;
@@ -76,9 +77,11 @@ public sealed unsafe class DisplayCapturer : IDisposable
     public int GpuPriority { get; private set; }
 
     /// <param name="lowGpuPriority">Passe le travail GPU de FenixLink derrière celui du jeu.</param>
-    public DisplayCapturer(DisplayInfo display, int targetHeight, bool showCursor, bool lowGpuPriority = false)
+    /// <param name="lowLatency">Mappe directement l'image N au lieu de N-1 (supprime 1 image de retard).</param>
+    public DisplayCapturer(DisplayInfo display, int targetHeight, bool showCursor, bool lowGpuPriority = false, bool lowLatency = true)
     {
         _showCursor = showCursor;
+        _lowLatency = lowLatency;
         try
         {
             Initialize(display, targetHeight);
@@ -354,16 +357,16 @@ public sealed unsafe class DisplayCapturer : IDisposable
     /// Retourne false tant qu'aucune image n'est prête (premier appel).
     /// Le pointeur reste valide jusqu'à l'appel de <see cref="ReleaseOldest"/> suivant.
     /// </summary>
-    public bool Capture(out IntPtr data, out int stride)
+    public bool Capture(out IntPtr data, out int stride, uint waitTimeoutMs = 0)
     {
         data = IntPtr.Zero;
         stride = 0;
 
-        if (AcquireDesktop(0)) _idleTicks = 0;
+        if (AcquireDesktop(waitTimeoutMs)) _idleTicks = 0;
         else _idleTicks++;
-        // Deux tours sans changement : la dernière image rendue est déjà partie, on la renvoie telle quelle
-        // (elle reste mappée tant que l'anneau n'avance pas). Zéro travail GPU, zéro copie.
-        LastWasRepeat = _idleTicks >= 2 && _lastData != IntPtr.Zero;
+        // En mode basse latence, 1 tour sans changement suffit car l'image N a déjà été envoyée.
+        int idleThreshold = _lowLatency ? 1 : 2;
+        LastWasRepeat = _idleTicks >= idleThreshold && _lastData != IntPtr.Zero;
         if (LastWasRepeat)
         {
             data = _lastData;
@@ -408,11 +411,11 @@ public sealed unsafe class DisplayCapturer : IDisposable
         _ctx.CopyResource(_staging[cur], _outTex);
         _ctx.Flush();
 
-        if (n == 0) return false;
+        if (!_lowLatency && n == 0) return false;
 
-        int prev = (int)((n - 1) % StagingCount);
-        var mapped = _ctx.Map(_staging[prev], 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
-        _mapped[prev] = true;
+        int readSlot = _lowLatency ? cur : (int)((n - 1) % StagingCount);
+        var mapped = _ctx.Map(_staging[readSlot], 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        _mapped[readSlot] = true;
         data = _lastData = mapped.DataPointer;
         stride = _lastStride = (int)mapped.RowPitch;
         return true;
@@ -425,8 +428,9 @@ public sealed unsafe class DisplayCapturer : IDisposable
     public void ReleaseOldest()
     {
         long n = _frameCounter - 1;
-        if (n < 2) return;
-        int old = (int)((n - 2) % StagingCount);
+        long lag = _lowLatency ? 1 : 2;
+        if (n < lag) return;
+        int old = (int)((n - lag) % StagingCount);
         if (_mapped[old])
         {
             _ctx.Unmap(_staging[old], 0);

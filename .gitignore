@@ -3,3 +3,5 @@ obj/
 dist/
 .vs/
 *.user
+src/FenixLink/Assets/native/
+src/FenixLink/Assets/obs-plugin/

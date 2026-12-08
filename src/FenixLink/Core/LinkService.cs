@@ -265,6 +265,14 @@ public sealed class LinkService : IDisposable
     public bool ShareConnected => _sender is { Targets.Length: > 0 };
     public string? DiscoveryError => _discovery.Error;
 
+    /// <summary>Annonce ou retire le flux Direct GPU sur le réseau local (vu automatiquement par le plugin OBS).</summary>
+    public void SetDirectStreamAnnouncement(bool active, string sourceName, int port)
+    {
+        _discovery.StreamActive = active;
+        _discovery.StreamSourceName = string.IsNullOrWhiteSpace(sourceName) ? "FenixLink" : sourceName.Trim();
+        _discovery.DirectPort = port;
+    }
+
     public void Dispose()
     {
         _timer.Dispose();

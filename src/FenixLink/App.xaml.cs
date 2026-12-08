@@ -1,11 +1,14 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using FenixLink.Core;
 using FenixLink.Ndi;
 using FenixLink.Util;
+using Microsoft.Win32;
 using Wpf.Ui.Appearance;
 
 namespace FenixLink;
@@ -14,6 +17,32 @@ public partial class App : Application
 {
     private const string MutexName = "FenixLink.SingleInstance.v1";
     private const string ShowEventName = "FenixLink.ShowWindow.v1";
+    private const string AppUserModelId = "FenixLink.Desktop.v2";
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    private static void RegisterNotificationIdentity()
+    {
+        try
+        {
+            SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
+            Directory.CreateDirectory(AppSettings.Folder);
+            string iconPath = Path.Combine(AppSettings.Folder, "fenixlink-v2.png");
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/fenixlink.png"));
+            if (res?.Stream != null)
+            {
+                using var s = res.Stream;
+                using var fs = File.Create(iconPath);
+                s.CopyTo(fs);
+            }
+            using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\AppUserModelId\{AppUserModelId}");
+            key.SetValue("DisplayName", "FenixLink", RegistryValueKind.String);
+            key.SetValue("IconUri", iconPath, RegistryValueKind.String);
+            key.SetValue("IconBackgroundColor", "FF16161B", RegistryValueKind.String);
+        }
+        catch { /* non bloquant */ }
+    }
 
     private Mutex? _mutex;
     private EventWaitHandle? _showEvent;
@@ -46,6 +75,17 @@ public partial class App : Application
         if (e.Args.Length >= 2 && e.Args[0] == "--linktest")
         {
             Shutdown(SelfTest.RunLink(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--directtest")
+        {
+            Shutdown(SelfTest.RunDirectTest(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--uipreview")
+        {
+            RenderUiPreviews(e.Args[1]);
+            Shutdown(0);
             return;
         }
 
@@ -104,13 +144,12 @@ public partial class App : Application
             Color.FromRgb(0xFF, 0x7A, 0x4A));
 
         Settings = AppSettings.Load();
+        Settings.Transport = TransportMode.Direct;
+        RegisterNotificationIdentity();
         Loc.Init(Settings.Language);
-        StreamEngine.ApplyProcessPriority(Settings.Role == PcRole.Game && Settings.GamePriority);
-        if (NdiLib.TryInitialize()) Log.Info($"NDI : {NdiLib.Version} ({NdiLib.LoadedPath})");
-        else Log.Warn("NDI indisponible : " + NdiLib.LastError);
-        Log.Info($"Réglages : langue {(Loc.English ? "en" : "fr")}, rôle {Settings.Role},{(Settings.TargetHeight == 0 ? "natif" : Settings.TargetHeight + "p")}{Settings.Fps}, " +
-                 $"priorité au jeu {Settings.GamePriority}, son {Settings.SystemAudio}, micro {Settings.Microphone}, " +
-                 $"retour {Settings.ReturnAudio}, micro vers stream {Settings.ForwardMic}, partage {Settings.ShareAudio}, VB-CABLE {Settings.ReceiveMic}");
+        StreamEngine.ApplyProcessPriority(Settings.Role == PcRole.Game);
+        Log.Info($"Réglages : rôle {Settings.Role}, {(Settings.TargetHeight == 0 ? "natif" : Settings.TargetHeight + "p")}{Settings.Fps}, " +
+                 $"codec {Settings.DirectCodec}, {Settings.DirectBitrateMbps} Mbps");
         Link = new LinkService();
         try { Link.Apply(Settings); } catch { /* l'interface affichera l'erreur */ }
 
@@ -124,6 +163,51 @@ public partial class App : Application
 
         if (Settings.AutoStartStream && Settings.Role == PcRole.Game) _window.StartStream();
         _tray.SetLive(Settings.Role == PcRole.Stream && Link.IsSharing, Settings.Role);
+    }
+
+    private void RenderUiPreviews(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        ApplicationAccentColorManager.Apply(
+            Color.FromRgb(0xFF, 0x5C, 0x28),
+            Color.FromRgb(0xFF, 0x5C, 0x28),
+            Color.FromRgb(0xFF, 0x5C, 0x28),
+            Color.FromRgb(0xFF, 0x7A, 0x4A));
+        Settings = AppSettings.Load();
+        Loc.Init("fr");
+        Link = new LinkService();
+        var win = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowInTaskbar = false };
+        win.Show();
+
+        void Snap(string file)
+        {
+            win.UpdateLayout();
+            Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+            var root = (FrameworkElement)win.Content;
+            int w = Math.Max(1, (int)Math.Round(root.ActualWidth * 2));
+            int h = Math.Max(1, (int)Math.Round(root.ActualHeight * 2));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 192, 192, PixelFormats.Pbgra32);
+            rtb.Render(root);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(outDir, file));
+            enc.Save(fs);
+        }
+
+        win.SetRole(PcRole.Game);
+        win.SetSettingsPage(false);
+        Snap("ui_game.png");
+
+        win.SetRole(PcRole.Stream);
+        win.SetSettingsPage(false);
+        Snap("ui_stream.png");
+
+        win.SetRole(PcRole.Game);
+        win.SetSettingsPage(true);
+        Snap("ui_settings.png");
+
+        win.PrepareExit();
+        Link.Dispose();
     }
 
     public void ShowMainWindow()

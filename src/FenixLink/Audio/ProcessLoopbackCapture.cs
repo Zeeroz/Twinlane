@@ -106,7 +106,7 @@ public sealed unsafe class ProcessLoopbackCapture : IWaveIn
             Marshal.WriteInt16(format, 16, 0);
 
             hr = client.Initialize(0, StreamFlagsLoopback | StreamFlagsEventCallback | StreamFlagsAutoConvertPcm | StreamFlagsSrcDefaultQuality,
-                200_000, 0, format, IntPtr.Zero); // tampon de 20 ms
+                100_000, 0, format, IntPtr.Zero); // tampon basse latence de 10 ms
             if (hr < 0) { error = $"Initialisation impossible (0x{hr:X8})."; Marshal.ReleaseComObject(client); return false; }
 
             var iidCapture = IidAudioCaptureClient;

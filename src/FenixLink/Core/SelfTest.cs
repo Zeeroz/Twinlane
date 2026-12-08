@@ -289,6 +289,161 @@ internal static class SelfTest
         return 0;
     }
 
+    /// <summary>
+    /// Diagnostic du pipeline Direct GPU : <c>FenixLink.exe --directtest dossier</c>.
+    /// Capture en VRAM NV12 (ou génère une texture VRAM NV12 animée si la session est verrouillée),
+    /// encode via Media Foundation matériel (NVENC/AMF/QSV) et mesure latence + CPU.
+    /// </summary>
+    public static int RunDirectTest(string outDir)
+    {
+        return System.Threading.Tasks.Task.Run(() => RunDirectTestMta(outDir)).GetAwaiter().GetResult();
+    }
+
+    private static int RunDirectTestMta(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var log = new StringBuilder();
+        void L(string s) { log.AppendLine(s); File.WriteAllText(Path.Combine(outDir, "directtest.txt"), log.ToString(), Encoding.UTF8); }
+        int code = 0;
+
+        try
+        {
+            var primary = DisplayEnumerator.Enumerate().First(d => d.IsPrimary);
+            L($"Écran principal : {primary.Label} [{primary.DeviceName}]");
+
+            foreach (var codec in new[] { Direct.DirectVideoCodec.H264, Direct.DirectVideoCodec.Hevc })
+            {
+                GpuDisplayCapturer? cap = null;
+                Vortice.Direct3D11.ID3D11Device? synthDev = null;
+                Vortice.Direct3D11.ID3D11DeviceContext? synthCtx = null;
+                Vortice.Direct3D11.ID3D11Texture2D? synthNv12 = null;
+                try
+                {
+                    Vortice.Direct3D11.ID3D11Device dev;
+                    string adapterName;
+                    int outW, outH;
+                    try
+                    {
+                        cap = new GpuDisplayCapturer(primary, 1080, true, lowGpuPriority: false);
+                        dev = cap.Device;
+                        adapterName = cap.AdapterName;
+                        outW = cap.OutputWidth;
+                        outH = cap.OutputHeight;
+                    }
+                    catch (CaptureLostException)
+                    {
+                        // Session non interactive / verrouillée : teste l'encodeur matériel GPU sur une vraie texture NV12 1080p en VRAM.
+                        using var fac = Vortice.DXGI.DXGI.CreateDXGIFactory1<Vortice.DXGI.IDXGIFactory1>();
+                        Vortice.DXGI.IDXGIAdapter1? best = null;
+                        for (uint i = 0; fac.EnumAdapters1(i, out var ad).Success; i++)
+                        {
+                            if (ad!.Description1.Description.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) { best = ad; break; }
+                            best ??= ad;
+                            if (best != ad) ad.Dispose();
+                        }
+                        adapterName = best?.Description1.Description ?? "GPU";
+                        Vortice.Direct3D11.D3D11.D3D11CreateDevice(best, Vortice.Direct3D.DriverType.Unknown,
+                            Vortice.Direct3D11.DeviceCreationFlags.BgraSupport | Vortice.Direct3D11.DeviceCreationFlags.VideoSupport,
+                            new[] { Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0 },
+                            out synthDev, out synthCtx).CheckError();
+                        best?.Dispose();
+                        using (var mt = synthDev!.QueryInterface<Vortice.Direct3D11.ID3D11Multithread>())
+                            mt.SetMultithreadProtected(true);
+                        outW = 1920; outH = 1080;
+                        var nv12Data = new byte[outW * outH * 3 / 2];
+                        for (int y = 0; y < outH; y++)
+                            for (int x = 0; x < outW; x++)
+                                nv12Data[y * outW + x] = (byte)(16 + ((x + y) & 0x7F));
+                        Array.Fill(nv12Data, (byte)128, outW * outH, outW * outH / 2);
+                        unsafe
+                        {
+                            fixed (byte* p = nv12Data)
+                            {
+                                synthNv12 = synthDev.CreateTexture2D(new Vortice.Direct3D11.Texture2DDescription
+                                {
+                                    Width = (uint)outW,
+                                    Height = (uint)outH,
+                                    MipLevels = 1,
+                                    ArraySize = 1,
+                                    Format = Vortice.DXGI.Format.NV12,
+                                    SampleDescription = new Vortice.DXGI.SampleDescription(1, 0),
+                                    Usage = Vortice.Direct3D11.ResourceUsage.Default,
+                                    BindFlags = Vortice.Direct3D11.BindFlags.RenderTarget | Vortice.Direct3D11.BindFlags.ShaderResource,
+                                }, new Vortice.Direct3D11.SubresourceData((IntPtr)p, (uint)outW));
+                            }
+                        }
+                        dev = synthDev;
+                        L($"  (DXGI verrouillé dans cette session -> test GPU synthétique NV12 1080p sur {adapterName})");
+                    }
+
+                    long framesOut = 0, keyFrames = 0, totalBytes = 0, totalEncodeUs = 0;
+                    int minUs = int.MaxValue, maxUs = 0;
+                    using var sampleFile = File.Create(Path.Combine(outDir, $"sample.{(codec == Direct.DirectVideoCodec.Hevc ? "h265" : "h264")}"));
+                    using var enc = Direct.GpuEncoderFactory.Create(
+                        dev, adapterName, outW, outH, 60, 80, codec,
+                        (data, isKey, hasCfg, tsUs, encUs) =>
+                        {
+                            Interlocked.Increment(ref framesOut);
+                            if (isKey) Interlocked.Increment(ref keyFrames);
+                            Interlocked.Add(ref totalBytes, data.Length);
+                            Interlocked.Add(ref totalEncodeUs, encUs);
+                            if (encUs > 0) { minUs = Math.Min(minUs, encUs); maxUs = Math.Max(maxUs, encUs); }
+                            sampleFile.Write(data);
+                        });
+
+                    using var timer = new PrecisionTimer();
+                    var self = Process.GetCurrentProcess();
+                    self.Refresh();
+                    var cpu0 = self.TotalProcessorTime;
+                    var sw = Stopwatch.StartNew();
+                    double period = Stopwatch.Frequency / 60.0;
+                    double next = sw.ElapsedTicks;
+
+                    while (sw.Elapsed.TotalSeconds < 2.5)
+                    {
+                        long now = sw.ElapsedTicks;
+                        if (cap != null)
+                        {
+                            uint waitMs = next > now ? (uint)Math.Clamp((next - now) * 1000 / Stopwatch.Frequency, 1, 16) : 1;
+                            if (cap.CaptureNv12(waitMs, forceProduce: true, out var nv12, out _))
+                                enc.EncodeTexture(nv12, sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency, forceKeyFrame: framesOut == 0);
+                        }
+                        else
+                        {
+                            if (next > now) timer.Wait((long)(next - now));
+                            enc.EncodeTexture(synthNv12!, sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency, forceKeyFrame: framesOut == 0);
+                        }
+                        next += period;
+                    }
+                    Thread.Sleep(50);
+                    self.Refresh();
+                    double secs = sw.Elapsed.TotalSeconds;
+                    double cpuPct = (self.TotalProcessorTime - cpu0).TotalSeconds / secs / Environment.ProcessorCount * 100.0;
+                    double avgMs = framesOut > 0 ? (totalEncodeUs / (double)framesOut) / 1000.0 : 0;
+                    double mbps = totalBytes * 8.0 / secs / 1_000_000.0;
+                    L($"Codec {codec} ({enc.EncoderName}) : {outW}x{outH}, {framesOut} images ({framesOut / secs:0.0} i/s), " +
+                      $"{keyFrames} IDR, encodage moy {avgMs:0.00} ms (min {(minUs == int.MaxValue ? 0 : minUs / 1000.0):0.00} / max {maxUs / 1000.0:0.00} ms), " +
+                      $"{mbps:0.0} Mbps, CPU {cpuPct:0.00} %");
+                    if (framesOut < 30) { L("  ÉCHEC : trop peu d'images encodées"); code = 2; }
+                }
+                catch (Exception ex)
+                {
+                    L($"Codec {codec} : indisponible ({ex.Message})");
+                    if (codec == Direct.DirectVideoCodec.H264) code = 1;
+                }
+                finally
+                {
+                    cap?.Dispose();
+                    synthNv12?.Dispose();
+                    synthCtx?.Dispose();
+                    synthDev?.Dispose();
+                }
+            }
+        }
+        catch (Exception ex) { L("ÉCHEC Direct : " + ex); code = 1; }
+        return code;
+    }
+
     private static string NameOfPid(int pid)
     {
         try { using var p = Process.GetProcessById(pid); return p.ProcessName; }

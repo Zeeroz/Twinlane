@@ -21,6 +21,10 @@ internal sealed class TrayIcon : IDisposable
             if (stream != null) ico = new Icon(stream, Forms.SystemInformation.SmallIconSize);
         }
         catch { /* repli ci-dessous */ }
+        if (ico == null && Environment.ProcessPath is string exe && System.IO.File.Exists(exe))
+        {
+            try { ico = Icon.ExtractAssociatedIcon(exe); } catch { /* ignoré */ }
+        }
 
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(T("Ouvrir", "Open"), null, (_, _) => open());
@@ -57,7 +61,7 @@ internal sealed class TrayIcon : IDisposable
         _hintShown = true;
         _icon.ShowBalloonTip(3000, "FenixLink",
             T("FenixLink reste ouvert en arrière-plan.", "FenixLink keeps running in the background."),
-            Forms.ToolTipIcon.Info);
+            Forms.ToolTipIcon.None);
     }
 
     public void Dispose()

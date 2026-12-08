@@ -60,6 +60,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\obs-plugin\fenixlink-obs.dll"; DestDir: "{app}\obs-plugin"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -70,6 +71,11 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Root: HKCU; Subkey: "Software\FenixLink"; ValueType: string; ValueName: "InstallerLanguage"; ValueData: "{language}"; Flags: uninsdeletekey
 ; « Lancer avec Windows » est réglé par FenixLink lui-même : la valeur est retirée à la désinstallation.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "FenixLink"; Flags: uninsdeletevalue
+; Identité des notifications Windows 10/11 (icône propre) : retirée à la désinstallation.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\FenixLink.Desktop.v2"; Flags: uninsdeletekey
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\FenixLink\native"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

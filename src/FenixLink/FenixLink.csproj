@@ -15,9 +15,9 @@
     <RootNamespace>FenixLink</RootNamespace>
     <ApplicationIcon>Assets\fenixlink.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.0</Version>
+    <Version>2.0.0</Version>
     <Product>FenixLink</Product>
-    <Description>Envoie l'écran et le son de ton PC de jeu vers ton PC de stream via NDI, sans carte d'acquisition.</Description>
+    <Description>Envoie l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3–5 ms) ou NDI, sans carte d'acquisition.</Description>
     <Copyright>FenixLink — logiciel libre et gratuit</Copyright>
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
@@ -34,6 +34,12 @@
   <ItemGroup>
     <Resource Include="Assets\fenixlink.png" />
     <Resource Include="Assets\fenixlink.ico" />
+    <EmbeddedResource Include="Assets\obs-plugin\fenixlink-obs.dll" Condition="Exists('Assets\obs-plugin\fenixlink-obs.dll')">
+      <LogicalName>FenixLink.Assets.obs-plugin.fenixlink-obs.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Assets\native\fenixlink-nvenc.dll" Condition="Exists('Assets\native\fenixlink-nvenc.dll')">
+      <LogicalName>FenixLink.Assets.native.fenixlink-nvenc.dll</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

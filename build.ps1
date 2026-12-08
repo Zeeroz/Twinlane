@@ -6,9 +6,16 @@ param([string]$Version = "", [switch]$NoInstaller)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
-$dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
-if (-not $dotnet) { $dotnet = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe" }
-if (-not (Test-Path $dotnet)) {
+$candidates = @(
+    (Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"),
+    (Get-Command dotnet -ErrorAction SilentlyContinue).Source
+) | Where-Object { $_ -and (Test-Path $_) }
+$dotnet = $null
+foreach ($c in $candidates) {
+    $sdks = & $c --list-sdks 2>$null
+    if ($sdks) { $dotnet = $c; break }
+}
+if (-not $dotnet) {
     Write-Host "SDK .NET 10 introuvable. Installation locale (sans droits admin)..."
     $installer = Join-Path $env:TEMP "dotnet-install.ps1"
     Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $installer -UseBasicParsing
@@ -20,6 +27,40 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_NOLOGO = "1"
 $dist = Join-Path $root "dist"
 $csproj = Join-Path $root "src\FenixLink\FenixLink.csproj"
+$pluginSrc = Join-Path $root "src\FenixLink.ObsPlugin"
+$pluginAssetDir = Join-Path $root "src\FenixLink\Assets\obs-plugin"
+$pluginDll = Join-Path $pluginAssetDir "fenixlink-obs.dll"
+$nvencSrc = Join-Path $root "src\FenixLink.Nvenc\nvenc_wrapper.cpp"
+$nvencAssetDir = Join-Path $root "src\FenixLink\Assets\native"
+$nvencDll = Join-Path $nvencAssetDir "fenixlink-nvenc.dll"
+
+# 1. Compile les bibliothèques natives C++ (plugin OBS Zero-Copy + encodeur NVENC direct) si Zig est disponible.
+$zig = (Get-Command zig -ErrorAction SilentlyContinue).Source
+if (-not $zig) {
+    $zig = Get-ChildItem (Join-Path $env:LOCALAPPDATA "FenixLinkTools") -Filter "zig.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+}
+if ($zig -and (Test-Path $pluginSrc)) {
+    Write-Host "Compilation du plugin OBS natif (C++20 D3D11VA Zero-Copy)..."
+    New-Item -ItemType Directory -Force -Path $pluginAssetDir | Out-Null
+    & $zig c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -shared `
+        -DSIO_UDP_CONNRESET=0x9800000C `
+        (Join-Path $pluginSrc "mf_d3d11_decoder.cpp") `
+        (Join-Path $pluginSrc "fenixlink_source.cpp") `
+        -ld3d11 -ldxgi -lmfplat -lmfuuid -lole32 -lws2_32 `
+        -o $pluginDll
+    if ($LASTEXITCODE -ne 0) { throw "La compilation du plugin OBS a échoué." }
+    Write-Host "OK -> $pluginDll ($([Math]::Round((Get-Item $pluginDll).Length / 1KB)) Ko)"
+} elseif (-not (Test-Path $pluginDll)) {
+    Write-Warning "Compilateur Zig introuvable et fenixlink-obs.dll absent : le plugin OBS ne sera pas inclus."
+}
+if ($zig -and (Test-Path $nvencSrc)) {
+    Write-Host "Compilation de l'encodeur NVENC direct (C++20 nvEncodeAPI)..."
+    New-Item -ItemType Directory -Force -Path $nvencAssetDir | Out-Null
+    & $zig c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -shared `
+        $nvencSrc -o $nvencDll
+    if ($LASTEXITCODE -ne 0) { throw "La compilation de fenixlink-nvenc.dll a échoué." }
+    Write-Host "OK -> $nvencDll ($([Math]::Round((Get-Item $nvencDll).Length / 1KB)) Ko)"
+}
 
 # Version : paramètre (ex. étiquette git v1.2.0), sinon celle du .csproj.
 $Version = $Version.TrimStart('v')
@@ -36,6 +77,11 @@ if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGro
 if ($LASTEXITCODE -ne 0) { throw "La compilation a échoué." }
 
 Get-ChildItem $dist -Exclude "FenixLink.exe" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $pluginDll) {
+    $distPluginDir = Join-Path $dist "obs-plugin"
+    New-Item -ItemType Directory -Force -Path $distPluginDir | Out-Null
+    Copy-Item $pluginDll (Join-Path $distPluginDir "fenixlink-obs.dll") -Force
+}
 $exe = Join-Path $dist "FenixLink.exe"
 Write-Host ""
 Write-Host "OK -> $exe ($Version)"

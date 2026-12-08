@@ -44,6 +44,10 @@ internal sealed class LinkDiscovery : IDisposable
     public bool WantsReturn { get; set; }
     /// <summary>PC de stream : demande au PC de jeu de lui envoyer son micro (pour Discord via VB-CABLE).</summary>
     public bool WantsMic { get; set; }
+    /// <summary>PC de jeu : annonce un flux Direct actif pour la découverte automatique par le plugin OBS.</summary>
+    public bool StreamActive { get; set; }
+    public string StreamSourceName { get; set; } = "FenixLink";
+    public int DirectPort { get; set; } = Direct.DirectProtocol.DefaultPort;
     public string? Error { get; private set; }
 
     public LinkDiscovery()
@@ -111,8 +115,11 @@ internal sealed class LinkDiscovery : IDisposable
                     targets = BroadcastTargets().ToArray();
                     nextTargets = DateTime.UtcNow.AddSeconds(10);
                 }
+                var safeSource = (StreamSourceName ?? "FenixLink").Replace('|', ' ');
                 var msg = Encoding.UTF8.GetBytes(string.Join('|', Magic, _instanceId,
-                    Role == PcRole.Stream ? "stream" : "game", Environment.MachineName.ToUpperInvariant(), WantsReturn ? "1" : "0", WantsMic ? "1" : "0"));
+                    Role == PcRole.Stream ? "stream" : "game", Environment.MachineName.ToUpperInvariant(),
+                    WantsReturn ? "1" : "0", WantsMic ? "1" : "0",
+                    StreamActive ? "1" : "0", safeSource, DirectPort.ToString()));
                 foreach (var target in targets)
                 {
                     try { _tx.Send(msg, msg.Length, new IPEndPoint(target, BeaconPort)); } catch { /* interface indisponible */ }

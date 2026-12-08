@@ -65,15 +65,53 @@ if ($PreviewOnly) {
     return
 }
 
+function To-IcoDib([System.Drawing.Bitmap]$bmp) {
+    $w = $bmp.Width; $h = $bmp.Height
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter $ms
+    $maskStride = [int]([Math]::Ceiling($w / 32.0) * 4)
+    $xorSize = $w * $h * 4
+    $andSize = $maskStride * $h
+    # BITMAPINFOHEADER (40 octets), hauteur doublée (XOR + AND)
+    $bw.Write([UInt32]40); $bw.Write([Int32]$w); $bw.Write([Int32]($h * 2))
+    $bw.Write([UInt16]1); $bw.Write([UInt16]32); $bw.Write([UInt32]0)
+    $bw.Write([UInt32]($xorSize + $andSize))
+    $bw.Write([Int32]0); $bw.Write([Int32]0); $bw.Write([UInt32]0); $bw.Write([UInt32]0)
+    # Pixels BGRA bottom-up
+    for ($y = $h - 1; $y -ge 0; $y--) {
+        for ($x = 0; $x -lt $w; $x++) {
+            $c = $bmp.GetPixel($x, $y)
+            $bw.Write([byte]$c.B); $bw.Write([byte]$c.G); $bw.Write([byte]$c.R); $bw.Write([byte]$c.A)
+        }
+    }
+    # Masque AND (1 = transparent)
+    $mask = New-Object byte[] $andSize
+    for ($y = $h - 1; $y -ge 0; $y--) {
+        $row = ($h - 1 - $y) * $maskStride
+        for ($x = 0; $x -lt $w; $x++) {
+            if ($bmp.GetPixel($x, $y).A -eq 0) {
+                $mask[$row + ($x -shr 3)] = $mask[$row + ($x -shr 3)] -bor (0x80 -shr ($x -band 7))
+            }
+        }
+    }
+    $bw.Write($mask)
+    $bw.Flush()
+    return ,$ms.ToArray()
+}
+
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
-$pngs = @()
+$entries = @()
 foreach ($s in $sizes) {
     $b = Resize ($(if ($s -le 48) { $small } else { $large })) $s
-    $ms = New-Object System.IO.MemoryStream
-    $b.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     if ($s -eq 256) { $b.Save((Join-Path $OutDir "fenixlink.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
+    if ($s -le 64) {
+        $entries += , (To-IcoDib $b)
+    } else {
+        $ms = New-Object System.IO.MemoryStream
+        $b.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $entries += , $ms.ToArray()
+    }
     $b.Dispose()
-    $pngs += , $ms.ToArray()
 }
 $small.Dispose(); $large.Dispose()
 
@@ -82,12 +120,12 @@ $w = New-Object System.IO.BinaryWriter $fs
 $w.Write([UInt16]0); $w.Write([UInt16]1); $w.Write([UInt16]$sizes.Count)
 $offset = 6 + 16 * $sizes.Count
 for ($i = 0; $i -lt $sizes.Count; $i++) {
-    $s = $sizes[$i]; $d = $pngs[$i]
+    $s = $sizes[$i]; $d = $entries[$i]
     $dim = if ($s -ge 256) { 0 } else { $s }
     $w.Write([byte]$dim); $w.Write([byte]$dim); $w.Write([byte]0); $w.Write([byte]0)
     $w.Write([UInt16]1); $w.Write([UInt16]32); $w.Write([UInt32]$d.Length); $w.Write([UInt32]$offset)
     $offset += $d.Length
 }
-foreach ($d in $pngs) { $w.Write($d) }
+foreach ($d in $entries) { $w.Write($d) }
 $w.Close()
 Write-Host "Icones generees dans $OutDir"

@@ -1,7 +1,7 @@
 # Publie une release quand on pousse une étiquette de version :
-#   git tag v1.2.0
-#   git push origin v1.2.0
-# La release contient FenixLink-Setup.exe et FenixLink-Setup.exe.sha256, que FenixLink utilise pour se mettre à jour.
+#   git tag -a v2.0.0 -m "FenixLink 2.0.0"
+#   git push origin v2.0.0
+# La release contient FenixLink-Setup.exe, FenixLink-Setup.exe.sha256 et fenixlink-obs.dll.
 name: Release
 
 on:
@@ -21,11 +21,16 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Installer Zig (compilation C++ du plugin OBS et de NVENC)
+        uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.1"
+
       - name: Installer Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Compiler
+      - name: Compiler FenixLink, les DLL natives et l'installateur
         shell: pwsh
         run: ./build.ps1 -Version "${{ github.ref_name }}"
 
@@ -35,4 +40,5 @@ jobs:
           files: |
             dist/FenixLink-Setup.exe
             dist/FenixLink-Setup.exe.sha256
+            dist/obs-plugin/fenixlink-obs.dll
           generate_release_notes: true

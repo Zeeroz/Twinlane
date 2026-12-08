@@ -39,7 +39,7 @@ internal sealed class AudioCaptureSource : IDisposable
 
     /// <param name="bufferMs">Tampon WASAPI : plus petit = moins de latence.</param>
     /// <param name="tap">Si fourni, reçoit directement les échantillons (stéréo 48 kHz entrelacés) au lieu du tampon circulaire.</param>
-    public AudioCaptureSource(MMDevice device, bool loopback, int bufferMs = 20, Action<float[], int>? tap = null)
+    public AudioCaptureSource(MMDevice device, bool loopback, int bufferMs = 10, Action<float[], int>? tap = null)
         : this(loopback ? new FastLoopbackCapture(device, bufferMs) : new WasapiCapture(device, true, bufferMs), device.FriendlyName, device, tap)
     {
     }
@@ -136,12 +136,12 @@ internal sealed class AudioCaptureSource : IDisposable
         int avail = _ring.Count;
         if (_priming)
         {
-            if (avail < SampleRate / 50) { Peak = 0; return; } // attendre 20 ms
+            if (avail < SampleRate / 100) { Peak = 0; return; } // attendre 10 ms (basse latence)
             _priming = false;
         }
-        if (avail > SampleRate / 10) // > 100 ms de retard : on rattrape à 30 ms
+        if (avail > SampleRate / 20) // > 50 ms de retard : on rattrape à 15 ms
         {
-            _ring.Skip(avail - SampleRate * 3 / 100);
+            _ring.Skip(avail - SampleRate * 15 / 1000);
         }
 
         float vol = Muted ? 0f : Volume;
