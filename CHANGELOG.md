@@ -1,8 +1,8 @@
 # Journal des modifications
 
-## 2.1.0
+## 0.1.0-preview.1
 
-- **Nouveau nom : Twinlane** (avec migration automatique des réglages `%AppData%\FenixLink`, de la clé de démarrage Windows, des raccourcis et du plugin OBS `fenixlink-obs.dll` → `twinlane-obs.dll`). L’identifiant interne de source OBS et le protocole réseau restent compatibles avec les scènes et installations existantes.
+- **Première preview publique sous le nom Twinlane** (avec migration automatique des réglages `%AppData%\FenixLink`, de la clé de démarrage Windows, des raccourcis et du plugin OBS `fenixlink-obs.dll` → `twinlane-obs.dll`). L’identifiant interne de source OBS et le protocole réseau restent compatibles avec les scènes et installations existantes.
 - **Refonte complète de l’interface** :
   - Suivi automatique du thème clair / sombre de Windows et matériau **Mica**.
   - Fenêtre redimensionnable (880 × 580 par défaut, 720 × 520 minimum) avec barre de titre unifiée et sélecteur segmenté **PC de jeu / PC de stream**.

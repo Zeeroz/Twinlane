@@ -185,7 +185,7 @@ public partial class App : Application
         AppSettings.MigrateLegacyIfNeeded();
         Autostart.MigrateLegacyIfNeeded();
         Log.Start();
-        Log.Info($"Twinlane {Updater.CurrentVersion} démarré ({string.Join(' ', e.Args)}) ; Windows {Environment.OSVersion.Version} ; " +
+        Log.Info($"Twinlane {Updater.CurrentVersionString} démarré ({string.Join(' ', e.Args)}) ; Windows {Environment.OSVersion.Version} ; " +
                  $"{Environment.ProcessorCount} threads ; .NET {Environment.Version}");
         Updater.CleanupOldVersion();
 

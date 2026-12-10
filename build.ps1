@@ -1,6 +1,6 @@
 ﻿# Compile Twinlane en un seul .exe autonome (aucune installation de .NET requise), puis l'installateur.
-# Usage : powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 2.1.0] [-NoInstaller]
-# Produit dist\Twinlane.exe, dist\Twinlane-Setup.exe et dist\Twinlane-Setup.exe.sha256
+# Usage : powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 0.1.0-preview.1] [-NoInstaller]
+# Produit dist\Twinlane.exe, dist\Twinlane-<Version>-Setup-x64.exe et son .sha256
 # (les deux derniers sont à joindre à une release GitHub).
 param([string]$Version = "", [switch]$NoInstaller)
 $ErrorActionPreference = "Stop"
@@ -65,9 +65,11 @@ if ($zig -and (Test-Path $nvencSrc)) {
     Write-Host "OK -> $nvencDll ($([Math]::Round((Get-Item $nvencDll).Length / 1KB)) Ko)"
 }
 
-# Version : paramètre (ex. étiquette git v2.1.0), sinon celle du .csproj.
+# Version : paramètre (ex. étiquette git v0.1.0-preview.1), sinon celle du .csproj.
 $Version = $Version.TrimStart('v')
 if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1 }
+$NumericVersion = ($Version -split '[-+]')[0]
+if ($NumericVersion -match '^\d+\.\d+\.\d+$') { $NumericVersion = "$NumericVersion.0" }
 
 & $dotnet publish $csproj `
     -c Release -r win-x64 --self-contained true `
@@ -105,13 +107,14 @@ if ((Test-Path $artScript) -and -not (Test-Path (Join-Path $root "installer\asse
     & $artScript
 }
 
-& $iscc /Qp "/DAppVersion=$Version" (Join-Path $root "installer\Twinlane.iss")
+& $iscc /Qp "/DAppVersion=$Version" "/DAppNumericVersion=$NumericVersion" (Join-Path $root "installer\Twinlane.iss")
 if ($LASTEXITCODE -ne 0) { throw "La création de l'installateur a échoué." }
 
 # Empreinte vérifiée par la mise à jour automatique avant de lancer l'installateur.
-$setup = Join-Path $dist "Twinlane-Setup.exe"
+$setupName = "Twinlane-$Version-Setup-x64.exe"
+$setup = Join-Path $dist $setupName
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$setup.sha256" -Value "$hash  Twinlane-Setup.exe" -Encoding ascii -NoNewline
+Set-Content -Path "$setup.sha256" -Value "$hash  $setupName" -Encoding ascii -NoNewline
 
 Write-Host ""
 Write-Host "OK -> $setup"

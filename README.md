@@ -2,7 +2,7 @@
 
 Deux PC. Un seul lien.
 
-[Télécharger Twinlane](https://github.com/Zeeroz/Twinlane/releases/latest) · [Notes de version](CHANGELOG.md) · [English version](README.en.md)
+[Télécharger Twinlane](https://github.com/Zeeroz/Twinlane/releases) · [Notes de version](CHANGELOG.md) · [English version](README.en.md)
 
 Twinlane est une application Windows open source qui envoie l’écran et le son de votre PC de jeu vers OBS Studio sur votre PC de stream via le réseau local, avec **~3 ms de latence**, **< 0,2 % de CPU** et **sans carte d’acquisition**. Aucun compte, aucun runtime NDI, aucun DistroAV ni Sunshine n’est nécessaire.
 
@@ -10,9 +10,9 @@ Twinlane est une application Windows open source qui envoie l’écran et le son
 
 ## Installer
 
-Téléchargez l’installeur **Twinlane-Setup.exe** dans les [releases officielles](https://github.com/Zeeroz/Twinlane/releases) et lancez-le sur les deux PC. Il installe Twinlane pour votre compte dans `%LocalAppData%\Programs\Twinlane`, sans droits administrateur, avec des raccourcis Bureau et menu Démarrer. Windows 10 (version 2004 ou ultérieure) ou Windows 11 en x64 est requis ; le runtime .NET est inclus.
+Téléchargez l’installeur **Twinlane-…-Setup-x64.exe** dans les [releases officielles](https://github.com/Zeeroz/Twinlane/releases) et lancez-le sur les deux PC. Il installe Twinlane pour votre compte dans `%LocalAppData%\Programs\Twinlane`, sans droits administrateur, avec des raccourcis Bureau et menu Démarrer. Windows 10 (version 2004 ou ultérieure) ou Windows 11 en x64 est requis ; le runtime .NET est inclus.
 
-Les exécutables ne sont pas encore signés Authenticode. L’empreinte SHA-256 est publiée avec chaque livraison (`Twinlane-Setup.exe.sha256`). Les réglages et journaux sont conservés dans `%AppData%\Twinlane` ; lors d’une migration depuis l’ancien nom **FenixLink**, le profil, la clé de démarrage automatique, les scènes OBS existantes et le plugin OBS sont repris automatiquement.
+La première version publique est une **preview** (`0.1.0-preview.1`). Les exécutables ne sont pas encore signés Authenticode. L’empreinte SHA-256 est publiée avec chaque livraison (`Twinlane-…-Setup-x64.exe.sha256`). Les réglages et journaux sont conservés dans `%AppData%\Twinlane` ; lors d’une migration depuis l’ancien nom **FenixLink**, le profil, la clé de démarrage automatique, les scènes OBS existantes et le plugin OBS sont repris automatiquement.
 
 ## Premier direct
 
@@ -59,7 +59,7 @@ dotnet build src\Twinlane\Twinlane.csproj -c Release
 powershell -ExecutionPolicy Bypass -File build.ps1 -NoInstaller
 
 # Build release complet (exe + plugin OBS + installeur + SHA-256)
-powershell -ExecutionPolicy Bypass -File build.ps1 -Version 2.1.0
+powershell -ExecutionPolicy Bypass -File build.ps1 -Version 0.1.0-preview.1
 ```
 
 Les livrables sont générés dans `dist/`. Le workflow GitHub Actions (`.github/workflows/release.yml`) compile les DLL C++, l’exécutable autonome et l’installeur dès qu’un tag `v*.*.*` est poussé.

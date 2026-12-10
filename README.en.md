@@ -2,7 +2,7 @@
 
 Two PCs. One link.
 
-[Download Twinlane](https://github.com/Zeeroz/Twinlane/releases/latest) · [Changelog](CHANGELOG.md) · [Version française](README.md)
+[Download Twinlane](https://github.com/Zeeroz/Twinlane/releases) · [Changelog](CHANGELOG.md) · [Version française](README.md)
 
 Twinlane is an open-source Windows application that streams your gaming PC's screen and audio to OBS Studio on your streaming PC over your local network with **~3 ms latency**, **< 0.2% CPU usage**, and **no capture card**. No account, no NDI Runtime, no DistroAV, and no Sunshine required.
 
@@ -10,9 +10,9 @@ Twinlane is an open-source Windows application that streams your gaming PC's scr
 
 ## Install
 
-Download **Twinlane-Setup.exe** from the [official releases](https://github.com/Zeeroz/Twinlane/releases) and run it on both PCs. It installs per-user in `%LocalAppData%\Programs\Twinlane` with no administrator rights required, and bundles the .NET runtime.
+Download **Twinlane-…-Setup-x64.exe** from the [official releases](https://github.com/Zeeroz/Twinlane/releases) and run it on both PCs. It installs per-user in `%LocalAppData%\Programs\Twinlane` with no administrator rights required, and bundles the .NET runtime.
 
-Each release includes a SHA-256 checksum (`Twinlane-Setup.exe.sha256`). Settings and logs are stored in `%AppData%\Twinlane`. Existing **FenixLink** installations, settings, autostart entries, OBS plugins, and OBS scenes are migrated automatically.
+The first public release is a **preview** (`0.1.0-preview.1`). Each release includes a SHA-256 checksum (`Twinlane-…-Setup-x64.exe.sha256`). Settings and logs are stored in `%AppData%\Twinlane`. Existing **FenixLink** installations, settings, autostart entries, OBS plugins, and OBS scenes are migrated automatically.
 
 ## First stream
 
@@ -54,7 +54,7 @@ cd Twinlane
 powershell -ExecutionPolicy Bypass -File build.ps1 -NoInstaller
 
 # Full release build (exe + OBS plugin + installer + SHA-256)
-powershell -ExecutionPolicy Bypass -File build.ps1 -Version 2.1.0
+powershell -ExecutionPolicy Bypass -File build.ps1 -Version 0.1.0-preview.1
 ```
 
 Built-in diagnostics:

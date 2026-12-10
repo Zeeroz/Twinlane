@@ -1,12 +1,12 @@
-# Publie une release quand on pousse une étiquette de version :
-#   git tag -a v2.1.0 -m "Twinlane 2.1.0"
-#   git push origin v2.1.0
-# La release contient Twinlane-Setup.exe, Twinlane-Setup.exe.sha256 et twinlane-obs.dll.
+# Publie une release (ou preview si le tag contient « - ») quand on pousse une étiquette de version :
+#   git tag -a v0.1.0-preview.1 -m "Twinlane 0.1.0-preview.1"
+#   git push origin v0.1.0-preview.1
+# La release contient Twinlane-<version>-Setup-x64.exe, son .sha256 et twinlane-obs.dll.
 name: Release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v*"]
 
 permissions:
   contents: write
@@ -37,8 +37,9 @@ jobs:
       - name: Publier la release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            dist/Twinlane-Setup.exe
-            dist/Twinlane-Setup.exe.sha256
+            dist/Twinlane-*-Setup-x64.exe
+            dist/Twinlane-*-Setup-x64.exe.sha256
             dist/obs-plugin/twinlane-obs.dll
           generate_release_notes: true

@@ -1,15 +1,13 @@
-; Installateur de Twinlane (Inno Setup 6.7 — style Windows 11 clair/sombre automatique).
-; Compilé par build.ps1 :  ISCC.exe /DAppVersion=2.1.0 installer\Twinlane.iss
-; Produit dist\Twinlane-Setup.exe.
-;
-; - Installation par utilisateur (%LocalAppData%\Programs\Twinlane), sans droits administrateur.
-; - Suit automatiquement le thème clair ou sombre de Windows, avec visuels dédiés.
-; - Détecte OBS Studio pour proposer l'installation du plugin twinlane-obs.dll en un clic.
-; - Migre automatiquement les anciennes installations FenixLink (réglages, démarrage, raccourcis, plugin OBS).
-; - Mise à jour silencieuse : Twinlane-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /twinlaneupdate=1 /LANG=fr
+; Installateur de Twinlane (Inno Setup 6.7 — style Windows 11 clair/sombre automatique, inspiré de Temhalo).
+; Compilé par build.ps1 :  ISCC.exe /DAppVersion=0.1.0-preview.1 /DAppNumericVersion=0.1.0.0 installer\Twinlane.iss
+; Produit dist\Twinlane-<AppVersion>-Setup-x64.exe.
 
 #ifndef AppVersion
-  #define AppVersion "0.0.0"
+  #define AppVersion "0.1.0-preview.1"
+#endif
+
+#ifndef AppNumericVersion
+  #define AppNumericVersion "0.1.0.0"
 #endif
 
 #ifndef SourceDir
@@ -22,7 +20,7 @@
 #define LegacyMutex "FenixLink.SingleInstance.v1"
 
 [Setup]
-; Conserve l'AppId existant pour remplacer proprement l'entrée de désinstallation de l'ancienne version FenixLink.
+; Conserve l'AppId existant pour remplacer proprement l'entrée de désinstallation d'une ancienne installation FenixLink.
 AppId={{90075547-C465-4712-807E-DEBC155A399B}
 AppName={#AppName}
 AppVersion={#AppVersion}
@@ -31,7 +29,9 @@ AppPublisher=Zeeroz
 AppPublisherURL=https://github.com/Zeeroz/Twinlane
 AppSupportURL=https://github.com/Zeeroz/Twinlane/issues
 AppUpdatesURL=https://github.com/Zeeroz/Twinlane/releases
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppNumericVersion}
+VersionInfoProductVersion={#AppNumericVersion}
+VersionInfoProductTextVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription=Installation de Twinlane pour Windows x64
 DefaultDirName={autopf}\{#AppName}
@@ -45,7 +45,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 OutputDir=..\dist
-OutputBaseFilename=Twinlane-Setup
+OutputBaseFilename=Twinlane-{#AppVersion}-Setup-x64
 SetupIconFile=..\src\Twinlane\Assets\twinlane.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -69,18 +69,18 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Messages]
 fr.SetupWindowTitle=Installation de Twinlane
 en.SetupWindowTitle=Twinlane Setup
-fr.WelcomeLabel1=Installez Twinlane.
-en.WelcomeLabel1=Install Twinlane.
-fr.WelcomeLabel2=Twinlane {#AppVersion} — Deux PC. Un seul lien.%n%nL'application sera installée pour votre compte Windows, avec une entrée dans le menu Démarrer.%n%nAucun droit administrateur n'est requis. Vos réglages et vos scènes OBS existantes seront conservés.
-en.WelcomeLabel2=Twinlane {#AppVersion} — Two PCs. One link.%n%nTwinlane will be installed for your Windows account, with a Start Menu shortcut.%n%nNo administrator rights required. Existing settings and OBS scenes are preserved.
-fr.WizardSelectTasks=Options d'installation
-en.WizardSelectTasks=Installation options
-fr.SelectTasksDesc=Choisissez les raccourcis et composants à installer.
-en.SelectTasksDesc=Choose shortcuts and optional components to install.
-fr.SelectTasksLabel2=Le menu Démarrer est inclus. Sélectionnez les options souhaitées puis cliquez sur Installer :
-en.SelectTasksLabel2=Start Menu shortcut is included. Select your preferred options and click Install:
-fr.ButtonNext=Suivant >
-fr.ButtonInstall=Installer
+fr.BeveledLabel=Deux PC. Un seul lien.
+en.BeveledLabel=Two PCs. One link.
+fr.WelcomeLabel1=Deux PC. Un seul lien.
+en.WelcomeLabel1=Two PCs. One link.
+fr.WelcomeLabel2=Twinlane {#AppVersion}%nLien vidéo et audio Direct GPU (~3 ms)%n%nL'application sera installée pour votre compte Windows, avec une entrée dans le menu Démarrer.%n%nFermez Twinlane avant une mise à jour, une fois votre direct terminé.%n%nVos réglages et vos scènes OBS existantes seront conservés.
+en.WelcomeLabel2=Twinlane {#AppVersion}%nDirect GPU video & audio link (~3 ms)%n%nTwinlane will be installed for your Windows account, with a Start Menu shortcut.%n%nClose Twinlane before updating, once your stream has ended.%n%nExisting settings and OBS scenes are preserved.
+fr.WizardSelectComponents=Choisissez les composants
+en.WizardSelectComponents=Select components
+fr.SelectComponentsDesc=Choisissez les composants de Twinlane que vous souhaitez installer.
+en.SelectComponentsDesc=Choose which components of Twinlane you want to install.
+fr.SelectComponentsLabel2=Le menu Démarrer est inclus. Choisissez le raccourci Bureau et, si OBS Studio est détecté, l'installation du plugin Twinlane Direct.
+en.SelectComponentsLabel2=Start Menu shortcut is included. Choose Desktop shortcut and, if OBS Studio is detected, the Twinlane Direct OBS plugin.
 fr.FinishedHeadingLabel=Twinlane est prêt.
 en.FinishedHeadingLabel=Twinlane is ready.
 fr.FinishedLabel=Lancez Twinlane depuis le menu Démarrer ou votre Bureau.%n%nPC de stream : ajoutez la source « Twinlane (Direct GPU) » dans OBS Studio.%nPC de jeu : choisissez votre écran puis cliquez sur Passer en direct (Ctrl+L).
@@ -95,31 +95,36 @@ en.UninstalledAll=Twinlane and its shortcuts have been removed.%n%nYour settings
 [CustomMessages]
 fr.CloseTwinlane=Twinlane est ouvert. Ferme-le (clic droit sur son icône près de l'horloge, puis Quitter), puis clique sur Réessayer.
 en.CloseTwinlane=Twinlane is running. Close it (right-click its icon next to the clock, then Quit), then click Retry.
-fr.TaskDesktop=Créer un raccourci sur le Bureau
-en.TaskDesktop=Create a Desktop shortcut
-fr.TaskAutostart=Lancer Twinlane au démarrage de Windows (réduit près de l'horloge)
-en.TaskAutostart=Start Twinlane with Windows (minimized in system tray)
-fr.TaskObsPlugin=Installer le plugin OBS « Twinlane (Direct GPU) » (OBS Studio détecté)
-en.TaskObsPlugin=Install "Twinlane (Direct GPU)" OBS plugin (OBS Studio detected)
-fr.GroupShortcuts=Raccourcis et démarrage
-en.GroupShortcuts=Shortcuts and startup
-fr.GroupComponents=OBS Studio
-en.GroupComponents=OBS Studio
+fr.CompApp=Twinlane et menu Démarrer
+en.CompApp=Twinlane and Start Menu
+fr.CompDesktop=Raccourci sur le Bureau
+en.CompDesktop=Desktop shortcut
+fr.CompAutostart=Lancer Twinlane au démarrage de Windows
+en.CompAutostart=Start Twinlane with Windows
+fr.CompObsPlugin=Plugin OBS « Twinlane (Direct GPU) »
+en.CompObsPlugin=OBS Plugin "Twinlane (Direct GPU)"
+fr.CompObsMissing=Plugin OBS (OBS Studio non détecté)
+en.CompObsMissing=OBS Plugin (OBS Studio not detected)
 fr.LaunchApp=Ouvrir Twinlane
 en.LaunchApp=Open Twinlane
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:TaskDesktop}"; GroupDescription: "{cm:GroupShortcuts}"
-Name: "autostart"; Description: "{cm:TaskAutostart}"; GroupDescription: "{cm:GroupShortcuts}"; Flags: unchecked
-Name: "obsplugin"; Description: "{cm:TaskObsPlugin}"; GroupDescription: "{cm:GroupComponents}"; Check: IsObsDetected
+[Types]
+Name: "custom"; Description: "Personnalisée"; Flags: iscustom
+
+[Components]
+Name: "app"; Description: "{cm:CompApp}"; Types: custom; Flags: fixed
+Name: "desktop"; Description: "{cm:CompDesktop}"; Types: custom
+Name: "autostart"; Description: "{cm:CompAutostart}"
+Name: "obsplugin"; Description: "{cm:CompObsPlugin}"; Types: custom; Check: IsObsDetected
+Name: "obsplugin_missing"; Description: "{cm:CompObsMissing}"; Check: not IsObsDetected
 
 [Files]
-Source: "{#SourceDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\obs-plugin\twinlane-obs.dll"; DestDir: "{app}\obs-plugin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\{#AppExe}"; DestDir: "{app}"; Components: app; Flags: ignoreversion
+Source: "{#SourceDir}\obs-plugin\twinlane-obs.dll"; DestDir: "{app}\obs-plugin"; Components: app; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Deux PC. Un seul lien."
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Deux PC. Un seul lien."; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Deux PC. Un seul lien."; Components: app
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Deux PC. Un seul lien."; Components: desktop
 
 [InstallDelete]
 ; Nettoie les raccourcis et fichiers de l'ancienne installation FenixLink.
@@ -131,8 +136,8 @@ Type: filesandordirs; Name: "{localappdata}\FenixLink\native"
 [Registry]
 ; Langue choisie dans l'installateur : Twinlane la reprend tant qu'aucune langue n'est choisie dans ses réglages.
 Root: HKCU; Subkey: "Software\Twinlane"; ValueType: string; ValueName: "InstallerLanguage"; ValueData: "{language}"; Flags: uninsdeletekey
-; « Lancer avec Windows » : activé si coché dans l'installeur, toujours retiré à la désinstallation.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Twinlane"; ValueData: """{app}\{#AppExe}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
+; « Lancer avec Windows » : activé si le composant est coché, toujours retiré à la désinstallation.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Twinlane"; ValueData: """{app}\{#AppExe}"" --tray"; Components: autostart; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Twinlane"; Flags: uninsdeletevalue
 ; Identité des notifications Windows 10/11 (icône propre) : retirée à la désinstallation.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Twinlane.Desktop.v1"; Flags: uninsdeletekey
@@ -160,29 +165,44 @@ begin
          or DirExists(ExpandConstant('{commonappdata}\obs-studio'));
 end;
 
-function HasPreviousInstall(): Boolean;
-var
-  PrevDir: String;
+function IsAppRunning(): Boolean;
 begin
-  Result := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{90075547-C465-4712-807E-DEBC155A399B}_is1', 'InstallLocation', PrevDir)
-         and (PrevDir <> '');
+  Result := CheckForMutexes('{#AppMutex}') or CheckForMutexes('{#LegacyMutex}');
 end;
 
-{ Saute la page d'accueil lors d'une mise à jour interactive (comme Temhalo). }
-function ShouldSkipPage(PageID: Integer): Boolean;
+procedure InitializeWizard();
+var
+  ImgW, RightEdge: Integer;
 begin
-  Result := (PageID = wpWelcome) and HasPreviousInstall();
+  { Élargit l'image d'en-tête pour afficher le lockup horizontal [logo] Twinlane façon Temhalo. }
+  RightEdge := WizardForm.WizardSmallBitmapImage.Left + WizardForm.WizardSmallBitmapImage.Width;
+  ImgW := ScaleX(138);
+  WizardForm.WizardSmallBitmapImage.Width := ImgW;
+  WizardForm.WizardSmallBitmapImage.Left := RightEdge - ImgW;
+  WizardForm.PageNameLabel.Width := WizardForm.WizardSmallBitmapImage.Left - WizardForm.PageNameLabel.Left - ScaleX(12);
+  WizardForm.PageDescriptionLabel.Width := WizardForm.PageNameLabel.Width;
+
+  { Masque la liste déroulante de type d'installation pour une page Composants épurée comme Temhalo. }
+  WizardForm.TypesCombo.Visible := False;
+  WizardForm.ComponentsList.Top := WizardForm.TypesCombo.Top;
+  WizardForm.ComponentsList.Height := WizardForm.ComponentsList.Height + ScaleY(28);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpSelectTasks then
+  if CurPageID = wpSelectComponents then
+  begin
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
-end;
-
-function IsAppRunning(): Boolean;
-begin
-  Result := CheckForMutexes('{#AppMutex}') or CheckForMutexes('{#LegacyMutex}');
+    if not IsObsDetected() then
+    begin
+      { Désactive la ligne « OBS Studio non détecté » (gris + non cochable comme Stream Deck dans Temhalo). }
+      if WizardForm.ComponentsList.Items.Count > 3 then
+      begin
+        WizardForm.ComponentsList.Checked[3] := False;
+        WizardForm.ComponentsList.ItemEnabled[3] := False;
+      end;
+    end;
+  end;
 end;
 
 { Mode silencieux : Twinlane (ou l'ancien FenixLink) vient de lancer l'installateur et se ferme, on lui laisse jusqu'à 15 s. }
@@ -229,13 +249,13 @@ begin
       '"' + ExpandConstant('{app}\{#AppExe}') + '" --tray');
   end;
 
-  { Installe/met à jour le plugin OBS si la tâche est cochée OU si l'ancien plugin fenixlink-obs.dll était présent. }
+  { Installe/met à jour le plugin OBS si le composant est coché OU si un plugin existait déjà. }
   OldObsDir := ExpandConstant('{commonappdata}\obs-studio\plugins\fenixlink-obs');
   OldObsDll := OldObsDir + '\bin\64bit\fenixlink-obs.dll';
   NewObsDir := ExpandConstant('{commonappdata}\obs-studio\plugins\twinlane-obs\bin\64bit');
   NewObsDll := NewObsDir + '\twinlane-obs.dll';
   BundledDll := ExpandConstant('{app}\obs-plugin\twinlane-obs.dll');
-  WantObsPlugin := WizardIsTaskSelected('obsplugin') or FileExists(OldObsDll) or FileExists(NewObsDll);
+  WantObsPlugin := WizardIsComponentSelected('obsplugin') or FileExists(OldObsDll) or FileExists(NewObsDll);
 
   if WantObsPlugin and FileExists(BundledDll) then
   begin

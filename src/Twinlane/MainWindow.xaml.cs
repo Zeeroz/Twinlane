@@ -207,8 +207,8 @@ public partial class MainWindow : FluentWindow
                 return;
             }
             _update = update;
-            UpdateStatusText.Text = T($"Version {update.Version} disponible", $"Version {update.Version} available");
-            ShowNotice(T($"Twinlane {update.Version} disponible", $"Twinlane {update.Version} available"),
+            UpdateStatusText.Text = T($"Version {update.DisplayVersion} disponible", $"Version {update.DisplayVersion} available");
+            ShowNotice(T($"Twinlane {update.DisplayVersion} disponible", $"Twinlane {update.DisplayVersion} available"),
                 T("Mise à jour rapide avec redémarrage.", "Quick update with restart."), showUpdateButton: true);
         }
         catch
@@ -239,7 +239,7 @@ public partial class MainWindow : FluentWindow
     }
 
     public void ShowUpdatedNotice() =>
-        ShowNotice(T($"Twinlane {Updater.CurrentVersion}", $"Twinlane {Updater.CurrentVersion}"),
+        ShowNotice(T($"Twinlane {Updater.CurrentVersionString}", $"Twinlane {Updater.CurrentVersionString}"),
             T("Mise à jour installée.", "Update installed."), showUpdateButton: false);
 
     private async void UpdateInstall_Click(object sender, RoutedEventArgs e)
@@ -464,7 +464,7 @@ public partial class MainWindow : FluentWindow
 
         AutostartSwitch.IsChecked = Autostart.IsEnabled;
         AutoStreamSwitch.IsChecked = _s.AutoStartStream;
-        AppVersionRun.Text = $"Twinlane {Updater.CurrentVersion}";
+        AppVersionRun.Text = $"Twinlane {Updater.CurrentVersionString}";
         UpdateStartupStateLabels();
         UpdateVolumeTexts();
         UpdateAudioTrackVisuals();
@@ -507,7 +507,7 @@ public partial class MainWindow : FluentWindow
                 ObsPluginInstallButton.Style = (Style)FindResource("SecondaryActionButton");
                 ObsPluginInstallButton.Content = T("Réinstaller", "Reinstall");
                 ObsPluginInstallButton.IsEnabled = true;
-                ObsPluginStatus.Text = T($"Installé · version {Updater.CurrentVersion}", $"Installed · version {Updater.CurrentVersion}");
+                ObsPluginStatus.Text = T($"Installé · version {Updater.CurrentVersionString}", $"Installed · version {Updater.CurrentVersionString}");
                 SettingsObsStatusText.Text = ObsPluginStatus.Text;
                 InstallPluginMoreButton.Content = T("Réinstaller", "Reinstall");
                 break;
