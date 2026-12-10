@@ -99,6 +99,12 @@ $iscc = @(
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 introuvable (winget install JRSoftware.InnoSetup), ou relancer avec -NoInstaller." }
 
+# Génère les visuels haute densité de l'installateur si absents.
+$artScript = Join-Path $root "tools\New-InstallerArtwork.ps1"
+if ((Test-Path $artScript) -and -not (Test-Path (Join-Path $root "installer\assets\welcome-dark.png"))) {
+    & $artScript
+}
+
 & $iscc /Qp "/DAppVersion=$Version" (Join-Path $root "installer\Twinlane.iss")
 if ($LASTEXITCODE -ne 0) { throw "La création de l'installateur a échoué." }
 
