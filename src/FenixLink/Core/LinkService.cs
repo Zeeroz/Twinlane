@@ -264,6 +264,10 @@ public sealed class LinkService : IDisposable
     public bool ShareExcludesObs => _sender?.ExcludesObs ?? false;
     public bool ShareConnected => _sender is { Targets.Length: > 0 };
     public string? DiscoveryError => _discovery.Error;
+    public LinkPeer? FirstPeer(PcRole role) => _discovery.Peers(role).FirstOrDefault();
+    public string? PeerNameOf(System.Net.IPAddress? ip) => ip != null ? _discovery.NameOf(ip) : null;
+    public double ReturnLatencyMs => _receiver is { Receiving: true } r ? r.LatencyMs : 0;
+    public double MicLatencyMs => _micReceiver is { Receiving: true } m ? m.LatencyMs : 0;
 
     /// <summary>Annonce ou retire le flux Direct GPU sur le réseau local (vu automatiquement par le plugin OBS).</summary>
     public void SetDirectStreamAnnouncement(bool active, string sourceName, int port)

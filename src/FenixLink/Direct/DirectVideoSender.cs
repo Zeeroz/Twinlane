@@ -54,6 +54,15 @@ internal sealed class DirectVideoSender : IDisposable
     {
         get { PruneIfNeeded(); return _targets.Length > 0; }
     }
+    public IPAddress? FirstSubscriberAddress
+    {
+        get
+        {
+            PruneIfNeeded();
+            foreach (var sub in _subscribers.Values) return sub.EndPoint.Address;
+            return null;
+        }
+    }
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long PacketsSent => Interlocked.Read(ref _packetsSent);
     public double AvgEncodeMs => Volatile.Read(ref _avgEncodeUs) / 1000.0;

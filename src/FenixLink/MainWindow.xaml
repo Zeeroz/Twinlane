@@ -3,552 +3,888 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
     xmlns:l="clr-namespace:FenixLink.Util"
     Title="FenixLink"
-    Width="780"
-    Height="524"
-    MinWidth="700"
-    MinHeight="485"
-    Background="{StaticResource WindowBg}"
+    Width="880"
+    Height="580"
+    MinWidth="720"
+    MinHeight="520"
     FontFamily="{StaticResource UiFont}"
-    Foreground="{StaticResource ChalkText}"
+    Foreground="{DynamicResource ChalkText}"
     ExtendsContentIntoTitleBar="True"
-    WindowBackdropType="None"
+    WindowBackdropType="Mica"
     WindowCornerPreference="Round"
     WindowStartupLocation="CenterScreen"
     Icon="pack://application:,,,/Assets/fenixlink.ico">
 
-    <Grid Background="{StaticResource WindowBg}">
+    <Grid x:Name="RootGrid" Background="Transparent">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="48" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Barre de titre -->
-        <ui:TitleBar Grid.Row="0" Title="FenixLink" Height="38" ShowMaximize="False">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Assets/fenixlink.png" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+        <!-- ==================== BARRE DE TITRE (48 px) ==================== -->
+        <ui:TitleBar x:Name="AppTitleBar"
+                     Grid.Row="0"
+                     Height="48"
+                     Title=""
+                     ShowMaximize="True"
+                     ShowMinimize="True"
+                     ShowClose="True"
+                     CanMaximize="True" />
 
-        <!-- En-tête unifié : statut à gauche, sélecteur de rôle + réglages à droite -->
-        <Grid Grid.Row="1" Margin="24,6,24,14">
-            <!-- Mode principal -->
-            <Grid x:Name="MainNavBar">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <!-- État en direct -->
-                <StackPanel VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Grid Width="16" Height="16" VerticalAlignment="Center">
-                            <Ellipse x:Name="StatusHalo" Width="16" Height="16" Fill="#263DDC84" Visibility="Collapsed" />
-                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#605E6B" />
-                        </Grid>
-                        <TextBlock x:Name="StatusText" Margin="8,0,0,0" FontFamily="{StaticResource DisplayFont}"
-                                   FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
-                                   Text="{l:Tr 'Hors ligne', 'Offline'}" />
-                        <Border x:Name="ModeBadge" Margin="10,1,0,0" VerticalAlignment="Center"
-                                Background="{StaticResource SurfaceElevated}" BorderBrush="{StaticResource SurfaceBorder}"
-                                BorderThickness="1" CornerRadius="6" Padding="8,3">
-                            <TextBlock x:Name="ModeBadgeText" Style="{StaticResource MonoSmall}" FontSize="10.5"
-                                       Foreground="{StaticResource MutedText}" Text="H264 · 80M" />
-                        </Border>
-                    </StackPanel>
-                    <TextBlock x:Name="StatsSubtitle" Margin="24,2,0,0" Style="{StaticResource Hint}"
-                               TextTrimming="CharacterEllipsis"
-                               Text="{l:Tr 'Prêt à diffuser vers OBS', 'Ready to stream to OBS'}" />
-                </StackPanel>
-
-                <!-- Sélecteur PC de jeu / PC de stream + Réglages -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource SurfaceBorder}"
-                            BorderThickness="1" CornerRadius="9" Padding="3">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="116" />
-                                <ColumnDefinition Width="116" />
-                            </Grid.ColumnDefinitions>
-                            <ui:Button x:Name="RoleGameButton" Grid.Column="0" HorizontalAlignment="Stretch"
-                                       Height="30" CornerRadius="6" BorderThickness="0" FontSize="12.5" FontWeight="Medium"
-                                       Content="{l:Tr 'PC de jeu', 'Gaming PC'}" Click="RoleGame_Click" />
-                            <ui:Button x:Name="RoleStreamButton" Grid.Column="1" HorizontalAlignment="Stretch"
-                                       Height="30" CornerRadius="6" BorderThickness="0" FontSize="12.5" FontWeight="Medium"
-                                       Content="{l:Tr 'PC de stream', 'Streaming PC'}" Click="RoleStream_Click" />
-                        </Grid>
-                    </Border>
-                    <ui:Button x:Name="SettingsNavButton" Margin="8,0,0,0" Width="38" Height="38" Padding="0"
-                               CornerRadius="9" Appearance="Secondary"
-                               Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource SurfaceBorder}"
-                               ToolTip="{l:Tr 'Réglages', 'Settings'}"
-                               Icon="{ui:SymbolIcon Settings20}" Click="OpenSettings_Click" />
-                </StackPanel>
-            </Grid>
-
-            <!-- Mode réglages -->
-            <Grid x:Name="SettingsNavBar" Visibility="Collapsed">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <ui:Button Height="34" Padding="10,0,12,0" CornerRadius="8" Appearance="Secondary"
-                           Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource SurfaceBorder}"
-                           Icon="{ui:SymbolIcon ArrowLeft20}" Content="{l:Tr 'Retour', 'Back'}" Click="CloseSettings_Click" />
-                <TextBlock Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"
-                           FontFamily="{StaticResource DisplayFont}" FontSize="18" FontWeight="SemiBold"
-                           Text="{l:Tr 'Réglages', 'Settings'}" />
-                <TextBlock x:Name="AppVersionRun" Grid.Column="2" VerticalAlignment="Center"
-                           Style="{StaticResource MonoSmall}" FontSize="11" Foreground="{StaticResource FaintText}"
-                           Text="FenixLink 2.0.0 · Direct GPU" />
-            </Grid>
-        </Grid>
-
-        <!-- ==================== CONTENU PRINCIPAL (2 COLONNES) ==================== -->
-        <Grid x:Name="MainView" Grid.Row="2" Margin="24,0,24,14">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
-            <ui:InfoBar x:Name="ErrorBar" Grid.Row="0" Margin="0,0,0,10" IsClosable="True" Severity="Error" Title="{l:Tr 'Erreur', 'Error'}" />
-
-            <!-- Notification mise à jour -->
-            <Border x:Name="UpdateBar" Grid.Row="1" Margin="0,0,0,10" Padding="14,10" CornerRadius="10" Visibility="Collapsed"
-                    Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" FontSize="13" />
-                        <TextBlock x:Name="UpdateText" Margin="0,2,0,0" Style="{StaticResource Hint}" />
-                    </StackPanel>
-                    <StackPanel x:Name="UpdateButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <ui:Button x:Name="UpdateInstallButton" Content="{l:Tr 'Mettre à jour', 'Update'}" Appearance="Primary"
-                                   Foreground="{StaticResource WindowBg}" Click="UpdateInstall_Click" />
-                        <ui:Button Margin="8,0,0,0" Content="{l:Tr 'Plus tard', 'Later'}" Appearance="Transparent" BorderThickness="0" Click="UpdateLater_Click" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- ==================== VUE PC DE JEU (2 COLONNES) ==================== -->
-            <Grid x:Name="GamePanel" Grid.Row="2">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.02*" />
-                    <ColumnDefinition Width="14" />
-                    <ColumnDefinition Width="1.12*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Colonne gauche : Vidéo + Performances -->
-                <Grid Grid.Column="0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="12" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Carte Vidéo -->
-                    <Border Grid.Row="0" Style="{StaticResource Card}" Padding="16,14">
-                        <StackPanel>
-                            <Grid Margin="0,0,0,12">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Desktop20" FontSize="15" Foreground="{StaticResource MutedText}" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{l:Tr 'VIDÉO', 'VIDEO'}" />
-                                </StackPanel>
-                                <ui:Button x:Name="IdentifyButton" HorizontalAlignment="Right" Height="28" Padding="8,0"
-                                           CornerRadius="6" Appearance="Transparent" BorderThickness="0"
-                                           ToolTip="{l:Tr 'Afficher le numéro sur l’écran', 'Flash display number'}"
-                                           Icon="{ui:SymbolIcon Eye20}" Content="{l:Tr 'Identifier', 'Identify'}" FontSize="12"
-                                           Foreground="{StaticResource MutedText}" Click="Identify_Click" />
-                            </Grid>
-
-                            <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Écran capturé', 'Captured display'}" />
-                            <ComboBox x:Name="DisplayCombo" SelectionChanged="Video_Changed" />
-
-                            <Grid Margin="0,12,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="10" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Résolution', 'Resolution'}" />
-                                    <ComboBox x:Name="ResolutionCombo" SelectionChanged="Video_Changed" DisplayMemberPath="Label" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Fréquence', 'Frame rate'}" />
-                                    <ComboBox x:Name="FpsCombo" SelectionChanged="Video_Changed" DisplayMemberPath="Label" />
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Carte Performances (toujours alignée, zéro saut de layout) -->
-                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="16,14">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <ui:SymbolIcon Symbol="Gauge20" FontSize="15" Foreground="{StaticResource MutedText}" />
-                                <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{l:Tr 'PERFORMANCES', 'PERFORMANCE'}" />
-                            </StackPanel>
-
-                            <Grid x:Name="LiveMetricsGrid" Grid.Row="1" VerticalAlignment="Center">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Style="{StaticResource MetricChip}">
-                                    <StackPanel>
-                                        <TextBlock x:Name="MetricFps" Style="{StaticResource MetricValue}" Text="–" />
-                                        <TextBlock Style="{StaticResource MetricLabel}" Text="{l:Tr 'i/s', 'fps'}" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="2" Style="{StaticResource MetricChip}">
-                                    <StackPanel>
-                                        <TextBlock x:Name="MetricRes" Style="{StaticResource MetricValue}" Text="–" />
-                                        <TextBlock Style="{StaticResource MetricLabel}" Text="{l:Tr 'sortie', 'output'}" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="4" Style="{StaticResource MetricChip}">
-                                    <StackPanel>
-                                        <TextBlock x:Name="MetricEncode" Style="{StaticResource MetricValue}" Text="–" />
-                                        <TextBlock Style="{StaticResource MetricLabel}" Text="{l:Tr 'encodage', 'encode'}" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="6" Style="{StaticResource MetricChip}">
-                                    <StackPanel>
-                                        <TextBlock x:Name="MetricCpu" Style="{StaticResource MetricValue}" Text="–" />
-                                        <TextBlock Style="{StaticResource MetricLabel}" Text="CPU" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </Grid>
-                    </Border>
-                </Grid>
-
-                <!-- Colonne droite : Mixeur Audio large & confortable -->
-                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,14">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                            <ui:SymbolIcon Symbol="Speaker220" FontSize="15" Foreground="{StaticResource MutedText}" />
-                            <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{l:Tr 'MIXEUR AUDIO', 'AUDIO MIXER'}" />
-                        </StackPanel>
-
-                        <!-- Piste 1 : Son du PC -->
-                        <StackPanel x:Name="SystemAudioRow" Grid.Row="1" VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Speaker220" FontSize="15" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource RowLabel}" Text="{l:Tr 'Son du PC', 'PC audio'}" />
-                                    <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource FaintText}"
-                                               Text="{l:Tr 'vers OBS', 'to OBS'}" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SystemVolumeText" Margin="0,0,10,0" VerticalAlignment="Center"
-                                               Style="{StaticResource MonoSmall}" Text="100%" />
-                                    <ui:ToggleSwitch x:Name="SystemAudioSwitch" Click="Audio_Toggled" />
-                                </StackPanel>
-                            </Grid>
-                            <Slider x:Name="SystemVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1" ValueChanged="Volume_Changed" />
-                            <Grid x:Name="SystemMeterTrack" Height="3" Margin="0,2,0,0">
-                                <Border Background="{StaticResource MeterTrack}" CornerRadius="1.5" />
-                                <Border x:Name="SystemMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5" Background="{StaticResource AccentBrush}" />
-                            </Grid>
-                        </StackPanel>
-
-                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" Margin="0,4" />
-
-                        <!-- Piste 2 : Micro -->
-                        <StackPanel x:Name="MicAudioRow" Grid.Row="3" VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Mic20" FontSize="15" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource RowLabel}" Text="{l:Tr 'Micro', 'Microphone'}" />
-                                    <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource FaintText}"
-                                               Text="{l:Tr 'vers OBS', 'to OBS'}" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="MicVolumeText" Margin="0,0,10,0" VerticalAlignment="Center"
-                                               Style="{StaticResource MonoSmall}" Text="100%" />
-                                    <ui:ToggleSwitch x:Name="MicSwitch" Click="Audio_Toggled" />
-                                </StackPanel>
-                            </Grid>
-                            <Slider x:Name="MicVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1" ValueChanged="Volume_Changed" />
-                            <Grid x:Name="MicMeterTrack" Height="3" Margin="0,2,0,0">
-                                <Border Background="{StaticResource MeterTrack}" CornerRadius="1.5" />
-                                <Border x:Name="MicMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5" Background="{StaticResource AccentBrush}" />
-                            </Grid>
-                        </StackPanel>
-
-                        <Border Grid.Row="4" Style="{StaticResource InnerDivider}" Margin="0,4" />
-
-                        <!-- Piste 3 : Retour PC de stream -->
-                        <StackPanel x:Name="ReturnAudioRow" Grid.Row="5" VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Headphones20" FontSize="15" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource RowLabel}" Text="{l:Tr 'Retour PC de stream', 'Stream PC return'}" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ReturnVolumeText" Margin="0,0,10,0" VerticalAlignment="Center"
-                                               Style="{StaticResource MonoSmall}" Text="100%" />
-                                    <ui:ToggleSwitch x:Name="ReturnSwitch" Click="Return_Toggled" />
-                                </StackPanel>
-                            </Grid>
-                            <Slider x:Name="ReturnVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1" ValueChanged="LinkVolume_Changed" />
-                            <Grid x:Name="ReturnMeterTrack" Height="3" Margin="0,2,0,0">
-                                <Border Background="{StaticResource MeterTrack}" CornerRadius="1.5" />
-                                <Border x:Name="ReturnMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5" Background="{StaticResource ChalkText}" />
-                            </Grid>
-                            <TextBlock x:Name="ReturnStatusText" Margin="0,5,0,0" Style="{StaticResource MonoSmall}" FontSize="10.5"
-                                       Foreground="{StaticResource FaintText}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-            </Grid>
-
-            <!-- ==================== VUE PC DE STREAM (2 COLONNES) ==================== -->
-            <Grid x:Name="StreamPanel" Grid.Row="2" Visibility="Collapsed">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.02*" />
-                    <ColumnDefinition Width="14" />
-                    <ColumnDefinition Width="1.12*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Colonne gauche : Plugin OBS + VB-CABLE -->
-                <StackPanel Grid.Column="0">
-                    <Border Style="{StaticResource Card}" Padding="16,14">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <ui:SymbolIcon Symbol="PlugConnected20" FontSize="15" Foreground="{StaticResource MutedText}" />
-                                <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{l:Tr 'RÉCEPTION OBS', 'OBS RECEIVER'}" />
-                            </StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock FontWeight="SemiBold" FontSize="14" Text="{l:Tr 'Plugin FenixLink Direct', 'FenixLink Direct Plugin'}" />
-                                    <TextBlock x:Name="ObsPluginStatus" Margin="0,3,0,0" Style="{StaticResource Hint}" />
-                                </StackPanel>
-                                <ui:Button x:Name="ObsPluginInstallButton" Grid.Column="1" VerticalAlignment="Center"
-                                           Height="34" Padding="14,0" CornerRadius="8"
-                                           Content="{l:Tr 'Installer', 'Install'}" Appearance="Primary"
-                                           Foreground="{StaticResource WindowBg}" Click="ObsPluginInstall_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- VB-CABLE -->
-                    <Border x:Name="VbCableBar" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="16,14" Visibility="Collapsed">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <ui:SymbolIcon Symbol="Mic20" FontSize="15" Foreground="{StaticResource MutedText}" />
-                                <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="DISCORD" />
-                            </StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock FontWeight="SemiBold" FontSize="14" Text="VB-CABLE" />
-                                    <TextBlock x:Name="VbCableProgress" Margin="0,3,0,0" Style="{StaticResource Hint}"
-                                               Text="{l:Tr 'Achemine le micro du joueur vers Discord.', 'Routes the player mic into Discord.'}" />
-                                </StackPanel>
-                                <ui:Button x:Name="VbCableInstallButton" Grid.Column="1" VerticalAlignment="Center"
-                                           Height="34" Padding="14,0" CornerRadius="8"
-                                           Content="{l:Tr 'Installer', 'Install'}" Appearance="Secondary"
-                                           Click="VbCableInstall_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- Colonne droite : Audio partagé -->
-                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,14">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                            <ui:SymbolIcon Symbol="Speaker220" FontSize="15" Foreground="{StaticResource MutedText}" />
-                            <TextBlock Margin="8,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{l:Tr 'AUDIO PARTAGÉ', 'SHARED AUDIO'}" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="1" VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Speaker220" FontSize="15" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource RowLabel}" Text="{l:Tr 'Son de ce PC', 'This PC’s audio'}" />
-                                    <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource FaintText}"
-                                               Text="{l:Tr 'vers casque joueur', 'to player headset'}" />
-                                </StackPanel>
-                                <TextBlock x:Name="ShareVolumeText" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                           Style="{StaticResource MonoSmall}" Text="100%" />
-                            </Grid>
-                            <Slider x:Name="ShareVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1" ValueChanged="LinkVolume_Changed" />
-                            <Grid x:Name="ShareMeterTrack" Height="3" Margin="0,2,0,0">
-                                <Border Background="{StaticResource MeterTrack}" CornerRadius="1.5" />
-                                <Border x:Name="ShareMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5" Background="{StaticResource AccentBrush}" />
-                            </Grid>
-                        </StackPanel>
-
-                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" Margin="0,6" />
-
-                        <StackPanel x:Name="MicLinkRow" Grid.Row="3" VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Mic20" FontSize="15" Foreground="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="8,0,0,0" Style="{StaticResource RowLabel}" Text="{l:Tr 'Micro du joueur', 'Player mic'}" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="MicLinkVolumeText" Margin="0,0,10,0" VerticalAlignment="Center"
-                                               Style="{StaticResource MonoSmall}" Text="100%" />
-                                    <ui:ToggleSwitch x:Name="MicLinkSwitch" Click="MicLink_Toggled" />
-                                </StackPanel>
-                            </Grid>
-                            <Slider x:Name="MicLinkVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1" ValueChanged="LinkVolume_Changed" />
-                            <Grid x:Name="MicLinkMeterTrack" Height="3" Margin="0,2,0,0">
-                                <Border Background="{StaticResource MeterTrack}" CornerRadius="1.5" />
-                                <Border x:Name="MicLinkMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5" Background="{StaticResource ChalkText}" />
-                            </Grid>
-                            <TextBlock x:Name="MicLinkStatusText" Margin="0,5,0,0" Style="{StaticResource MonoSmall}" FontSize="10.5"
-                                       Foreground="{StaticResource FaintText}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-            </Grid>
-        </Grid>
-
-        <!-- ==================== PAGE RÉGLAGES (2 COLONNES, ZÉRO SCROLL) ==================== -->
-        <Grid x:Name="SettingsView" Grid.Row="2" Margin="24,0,24,18" Visibility="Collapsed">
+        <Grid Grid.Row="0" Height="48">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Colonne gauche : Encodage + Système -->
-            <StackPanel Grid.Column="0">
-                <Border x:Name="SettingsEncodeCard" Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="{l:Tr 'ENCODAGE GPU', 'GPU ENCODING'}" />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Codec', 'Codec'}" />
-                                <ComboBox x:Name="CodecCombo" SelectionChanged="Direct_Changed" DisplayMemberPath="Label" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Débit réseau', 'Bitrate'}" />
-                                <ComboBox x:Name="BitrateCombo" SelectionChanged="Direct_Changed" DisplayMemberPath="Label" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource Card}" Padding="16,14">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,12" Text="{l:Tr 'SYSTÈME', 'SYSTEM'}" />
-                        <Grid>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="{l:Tr 'Lancer avec Windows', 'Start with Windows'}" />
-                            <ui:ToggleSwitch x:Name="AutostartSwitch" HorizontalAlignment="Right" Click="Options_Toggled" />
-                        </Grid>
-                        <StackPanel x:Name="AutoStreamRow">
-                            <Border Style="{StaticResource InnerDivider}" />
-                            <Grid>
-                                <TextBlock Style="{StaticResource RowLabel}" Text="{l:Tr 'Passer en direct au lancement', 'Go live on launch'}" />
-                                <ui:ToggleSwitch x:Name="AutoStreamSwitch" HorizontalAlignment="Right" Click="Options_Toggled" />
-                            </Grid>
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-
-                <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
-                    <ui:Button Height="34" Padding="12,0" CornerRadius="8"
-                               Icon="{ui:SymbolIcon ArrowClockwise20}" Content="{l:Tr 'Actualiser', 'Refresh'}" Click="RefreshDisplays_Click" />
-                    <ui:Button Margin="8,0,0,0" Height="34" Padding="12,0" CornerRadius="8"
-                               Icon="{ui:SymbolIcon DocumentText20}" Content="{l:Tr 'Journaux', 'Logs'}" Click="OpenLogs_Click" />
-                    <ui:Button x:Name="InstallPluginMoreButton" Margin="8,0,0,0" Height="34" Padding="12,0" CornerRadius="8"
-                               Icon="{ui:SymbolIcon PlugConnected20}" Content="{l:Tr 'Plugin OBS', 'OBS plugin'}" Click="ObsPluginInstall_Click" />
-                </StackPanel>
+            <!-- Gauche : logo 18 px + nom en texte secondaire (non interactif pour permettre le déplacement) -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0" IsHitTestVisible="False">
+                <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                    <Canvas Width="20" Height="20">
+                        <Rectangle Canvas.Left="7" Canvas.Top="2" Width="11" Height="11" RadiusX="3" RadiusY="3"
+                                   Stroke="{DynamicResource ChalkText}" StrokeThickness="2" Fill="Transparent" />
+                        <Rectangle Canvas.Left="2" Canvas.Top="7" Width="11" Height="11" RadiusX="3" RadiusY="3"
+                                   Stroke="{DynamicResource ChalkText}" StrokeThickness="2" Fill="Transparent" />
+                        <Rectangle Canvas.Left="7.5" Canvas.Top="7.5" Width="5" Height="5" RadiusX="1" RadiusY="1"
+                                   Fill="{DynamicResource LogoAccentBrush}" />
+                    </Canvas>
+                </Viewbox>
+                <TextBlock Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"
+                           Foreground="{DynamicResource MutedText}" Text="FenixLink" />
             </StackPanel>
 
-            <!-- Colonne droite : Périphériques audio -->
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,14" VerticalAlignment="Top">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="{l:Tr 'PÉRIPHÉRIQUES AUDIO', 'AUDIO DEVICES'}" />
-                    <StackPanel x:Name="GameAudioSettings">
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Sortie audio capturée', 'Captured audio output'}" />
-                        <ComboBox x:Name="SystemDeviceCombo" SelectionChanged="AudioDevice_Changed" />
-                        <TextBlock Style="{StaticResource FieldLabel}" Margin="0,12,0,5" Text="{l:Tr 'Micro', 'Microphone'}" />
-                        <ComboBox x:Name="MicDeviceCombo" SelectionChanged="AudioDevice_Changed" />
-                        <TextBlock Style="{StaticResource FieldLabel}" Margin="0,12,0,5" Text="{l:Tr 'Casque (retour stream)', 'Headset (stream return)'}" />
-                        <ComboBox x:Name="ReturnDeviceCombo" SelectionChanged="ReturnDevice_Changed" />
+            <!-- Centre : contrôle segmenté PC de jeu / PC de stream + bouton Réglages -->
+            <StackPanel x:Name="TitleNavPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <Border Background="{DynamicResource SunkenBg}" BorderBrush="{DynamicResource SurfaceBorder}"
+                        BorderThickness="1" CornerRadius="8" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="RoleGameButton" GroupName="PcRoleGroup" Style="{StaticResource SegmentedItemRadio}"
+                                     Padding="14,0" Checked="RoleGame_Click"
+                                     AutomationProperties.Name="{l:Tr 'PC de jeu', 'Gaming PC'}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="Games20" FontSize="14" Margin="0,0,7,0" />
+                                <TextBlock Text="{l:Tr 'PC de jeu', 'Gaming PC'}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="RoleStreamButton" GroupName="PcRoleGroup" Style="{StaticResource SegmentedItemRadio}"
+                                     Margin="2,0,0,0" Padding="14,0" Checked="RoleStream_Click"
+                                     AutomationProperties.Name="{l:Tr 'PC de stream', 'Streaming PC'}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="Desktop20" FontSize="14" Margin="0,0,7,0" />
+                                <TextBlock Text="{l:Tr 'PC de stream', 'Streaming PC'}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
                     </StackPanel>
-                    <StackPanel x:Name="StreamAudioSettings" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="{l:Tr 'Sortie du micro joueur', 'Player mic output'}" />
-                        <ComboBox x:Name="MicOutputCombo" SelectionChanged="MicOutput_Changed" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
+                <Button x:Name="SettingsNavButton" Margin="8,0,0,0" Style="{StaticResource TitleIconButton}"
+                        ToolTip="{l:Tr 'Réglages (Ctrl+,)', 'Settings (Ctrl+,)'}"
+                        AutomationProperties.Name="{l:Tr 'Réglages', 'Settings'}"
+                        Click="OpenSettings_Click">
+                    <ui:SymbolIcon Symbol="Settings20" FontSize="16" />
+                </Button>
+            </StackPanel>
         </Grid>
 
-        <!-- Pied de page : info technique discrète à gauche, bouton principal à droite -->
-        <Border x:Name="FooterBar" Grid.Row="3" Padding="24,12,24,16"
-                Background="{StaticResource WindowBg}" BorderBrush="{StaticResource FooterBorder}" BorderThickness="0,1,0,0">
-            <Grid>
+        <!-- ==================== BARRES D'INFORMATION (ERREURS & MISES À JOUR) ==================== -->
+        <StackPanel Grid.Row="1" Margin="20,0,20,0">
+            <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10" IsClosable="True" Severity="Error"
+                        Title="{l:Tr 'Erreur', 'Error'}" />
+            <ui:InfoBar x:Name="UpdateBar" Margin="0,0,0,10" IsClosable="True" Severity="Informational">
+                <StackPanel x:Name="UpdateButtons" Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button x:Name="UpdateInstallButton" Style="{StaticResource PrimaryActionButton}"
+                            Height="28" Padding="12,0" FontSize="12"
+                            Content="{l:Tr 'Mettre à jour', 'Update'}" Click="UpdateInstall_Click" />
+                    <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}"
+                            Height="28" Padding="10,0" FontSize="12"
+                            Content="{l:Tr 'Plus tard', 'Later'}" Click="UpdateLater_Click" />
+                </StackPanel>
+            </ui:InfoBar>
+        </StackPanel>
+
+        <!-- ==================== CONTENU PRINCIPAL ==================== -->
+        <Grid x:Name="MainView" Grid.Row="2" Margin="20,4,20,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="12" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- CARTE LIEN (élément signature, 3 lignes) -->
+            <Border Grid.Row="0" Style="{StaticResource Card}" Padding="20,14">
+                <StackPanel>
+                    <!-- Ligne 1 : pastille + titre + sous-titre à gauche ; bouton principal à droite -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="15" Height="15" VerticalAlignment="Center">
+                                    <Ellipse x:Name="StatusDotHalo" Width="15" Height="15"
+                                             Fill="{DynamicResource LiveGreenSoft}" Visibility="Collapsed" />
+                                    <Ellipse x:Name="StatusDot" Width="9" Height="9"
+                                             Fill="{DynamicResource DisabledText}" />
+                                </Grid>
+                                <TextBlock x:Name="StatusText" Margin="9,0,0,0"
+                                           FontFamily="{StaticResource DisplayFont}"
+                                           FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
+                                           Text="{l:Tr 'Prêt à diffuser', 'Ready to stream'}" />
+                            </StackPanel>
+                            <TextBlock x:Name="StatsSubtitle" Margin="24,3,0,0" FontSize="13"
+                                       Foreground="{DynamicResource MutedText}" TextTrimming="CharacterEllipsis"
+                                       Text="{l:Tr 'Lance OBS sur le PC de stream, puis passe en direct', 'Open OBS on the streaming PC, then go live'}" />
+                        </StackPanel>
+
+                        <Button x:Name="StartButton" Grid.Column="2" VerticalAlignment="Center"
+                                Height="36" MinWidth="168" Padding="18,0" FontSize="13.5" FontWeight="SemiBold"
+                                Style="{StaticResource PrimaryActionButton}"
+                                ToolTip="Ctrl+L" Click="StartButton_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon x:Name="StartIcon" Symbol="Play16" Filled="True" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="StartLabel" Text="{l:Tr 'Passer en direct', 'Go live'}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Ligne 2 : nœud gauche → ligne animée + pastille latence → nœud droit -->
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" MaxWidth="270" />
+                            <ColumnDefinition Width="*" MinWidth="100" />
+                            <ColumnDefinition Width="Auto" MaxWidth="270" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Nœud gauche -->
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="36" Height="36" CornerRadius="8"
+                                    Background="{DynamicResource SunkenBg}" BorderBrush="{DynamicResource SurfaceBorder}" BorderThickness="1">
+                                <ui:SymbolIcon x:Name="LeftNodeIcon" Symbol="Games20" FontSize="17"
+                                               Foreground="{DynamicResource ChalkText}" />
+                            </Border>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="220">
+                                <TextBlock x:Name="LeftNodeTitle" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ChalkText}" TextTrimming="CharacterEllipsis"
+                                           Text="{l:Tr 'Ce PC', 'This PC'}" />
+                                <TextBlock x:Name="LeftNodeSub" FontSize="12"
+                                           Foreground="{DynamicResource FaintText}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Ligne de lien centrale + impulsion + pastille latence -->
+                        <Grid x:Name="LinkTrackGrid" Grid.Column="1" Height="24" Margin="14,0" VerticalAlignment="Center"
+                              SizeChanged="LinkTrackGrid_SizeChanged">
+                            <Line x:Name="LinkLineSolid" X1="0" Y1="0" X2="1" Y2="0" Stretch="Fill"
+                                  VerticalAlignment="Center" StrokeThickness="2"
+                                  Stroke="{DynamicResource LiveGreen}" Visibility="Collapsed" />
+                            <Line x:Name="LinkLineDashed" X1="0" Y1="0" X2="1" Y2="0" Stretch="Fill"
+                                  VerticalAlignment="Center" StrokeThickness="2" StrokeDashArray="3 3"
+                                  Stroke="{DynamicResource OfflineLineBrush}" />
+
+                            <!-- Unique animation : point vert 6 px glissant de gauche à droite en 1,6 s -->
+                            <Canvas x:Name="LinkPulseCanvas" Height="24" IsHitTestVisible="False" Visibility="Collapsed">
+                                <Ellipse x:Name="LinkPulseDot" Width="6" Height="6" Canvas.Top="9" Canvas.Left="-3"
+                                         Fill="{DynamicResource LiveGreen}">
+                                    <Ellipse.RenderTransform>
+                                        <TranslateTransform x:Name="LinkPulseTransform" X="0" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Canvas>
+
+                            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    CornerRadius="12" Padding="10,2"
+                                    Background="{DynamicResource SurfaceBg}" BorderBrush="{DynamicResource SurfaceBorder}" BorderThickness="1">
+                                <TextBlock x:Name="LinkLatencyText" Style="{StaticResource MonoLatency}"
+                                           Foreground="{DynamicResource FaintText}"
+                                           Text="{l:Tr 'hors ligne', 'offline'}" />
+                            </Border>
+                        </Grid>
+
+                        <!-- Nœud droit -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <StackPanel Margin="0,0,10,0" VerticalAlignment="Center" MaxWidth="220">
+                                <TextBlock x:Name="RightNodeTitle" FontSize="13" FontWeight="SemiBold" TextAlignment="Right"
+                                           Foreground="{DynamicResource FaintText}" TextTrimming="CharacterEllipsis"
+                                           Text="{l:Tr 'PC de stream', 'Streaming PC'}" />
+                                <TextBlock x:Name="RightNodeSub" FontSize="12" TextAlignment="Right"
+                                           Foreground="{DynamicResource FaintText}" TextTrimming="CharacterEllipsis"
+                                           Text="{l:Tr 'En attente d’OBS…', 'Waiting for OBS…'}" />
+                            </StackPanel>
+                            <Border Width="36" Height="36" CornerRadius="8"
+                                    Background="{DynamicResource SunkenBg}" BorderBrush="{DynamicResource SurfaceBorder}" BorderThickness="1">
+                                <ui:SymbolIcon x:Name="RightNodeIcon" Symbol="Desktop20" FontSize="17"
+                                               Foreground="{DynamicResource FaintText}" />
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Ligne 3 : détails techniques en chiffres tabulaires -->
+                    <Border Margin="0,12,0,0" Padding="0,10,0,0"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SurfaceBorder}">
+                        <TextBlock x:Name="LinkDetailsText" FontSize="12"
+                                   Foreground="{DynamicResource FaintText}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- ==================== VUE PC DE JEU (2 COLONNES : 1* / 1.1*) ==================== -->
+            <Grid x:Name="GamePanel" Grid.Row="2">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="1*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="1.1*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="FooterHint" Grid.Column="0" VerticalAlignment="Center"
-                           Style="{StaticResource MonoSmall}" FontSize="11" Foreground="{StaticResource FaintText}"
-                           TextTrimming="CharacterEllipsis"
-                           Text="Direct GPU · UDP 47816 · ~3 ms" />
-                <ui:Button x:Name="StartButton" Grid.Column="1" MinWidth="210" Padding="22,0"
-                           Height="40" CornerRadius="9" FontSize="14" FontWeight="SemiBold"
-                           Appearance="Primary" Foreground="{StaticResource WindowBg}" Click="StartButton_Click">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon x:Name="StartIcon" Symbol="Play20" FontSize="14" Margin="0,0,8,0" />
-                        <TextBlock x:Name="StartLabel" Text="{l:Tr 'Passer en direct', 'Go live'}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </ui:Button>
+
+                <!-- Colonne gauche : Carte Vidéo -->
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="16,12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="{l:Tr 'Vidéo', 'Video'}" />
+                                <Button x:Name="IdentifyButton" HorizontalAlignment="Right"
+                                        Style="{StaticResource SecondaryActionButton}"
+                                        Height="28" Padding="10,0" FontSize="12"
+                                        ToolTip="{l:Tr 'Afficher le numéro sur l’écran', 'Flash display number'}"
+                                        Click="Identify_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon Symbol="Eye20" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{l:Tr 'Identifier les écrans', 'Identify displays'}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- Tuiles radio des écrans (2 par ligne, wrap si plus) -->
+                            <UniformGrid x:Name="DisplayTilesGrid" Columns="2" Margin="-4,0,-4,2" />
+
+                            <!-- Résolution de sortie -->
+                            <TextBlock Style="{StaticResource FieldLabel}" Margin="0,0,0,4" Text="{l:Tr 'Résolution de sortie', 'Output resolution'}" />
+                            <ComboBox x:Name="ResolutionCombo" MinHeight="32" FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                      SelectionChanged="Video_Changed" DisplayMemberPath="Label"
+                                      AutomationProperties.Name="{l:Tr 'Résolution de sortie', 'Output resolution'}" />
+
+                            <!-- Images par seconde (contrôle segmenté) -->
+                            <TextBlock Style="{StaticResource FieldLabel}" Margin="0,8,0,4" Text="{l:Tr 'Images par seconde', 'Frames per second'}" />
+                            <Border Background="{DynamicResource SunkenBg}" BorderBrush="{DynamicResource SurfaceBorder}"
+                                    BorderThickness="1" CornerRadius="6" Padding="2">
+                                <UniformGrid x:Name="FpsSegmentedGrid" Columns="4" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Colonne droite : Carte Audio (3 pistes partageant la hauteur) -->
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,12,18,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="1.15*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,4">
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="{l:Tr 'Audio', 'Audio'}" />
+                            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource TertiaryText}"
+                                       Text="{l:Tr 'Envoyé à OBS · 5 ms', 'Sent to OBS · 5 ms'}" />
+                        </Grid>
+
+                        <!-- Piste 1 : Son du PC -->
+                        <StackPanel x:Name="SystemAudioRow" Grid.Row="1" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:SymbolIcon x:Name="SystemAudioIcon" Grid.Column="0" Symbol="Speaker220" FontSize="17"
+                                               Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SystemAudioTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Son du PC', 'PC audio'}" />
+                                    <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Jeu et applications, vers OBS', 'Game and apps, to OBS'}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="SystemAudioSwitch" Grid.Column="2" VerticalAlignment="Center"
+                                                 FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                 AutomationProperties.Name="{l:Tr 'Son du PC', 'PC audio'}"
+                                                 Click="Audio_Toggled" />
+                            </Grid>
+                            <Grid x:Name="SystemAudioControls" Margin="28,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <Slider x:Name="SystemVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                            FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                            AutomationProperties.Name="{l:Tr 'Volume Son du PC', 'PC audio volume'}"
+                                            ValueChanged="Volume_Changed" />
+                                    <Grid x:Name="SystemMeterTrack" Height="3" Margin="2,2,2,0">
+                                        <Border Background="{DynamicResource MeterTrack}" CornerRadius="1.5" />
+                                        <Border x:Name="SystemMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5"
+                                                Background="{DynamicResource FaintText}" />
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock x:Name="SystemVolumeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"
+                                           FontSize="12" Foreground="{DynamicResource MutedText}" Typography.NumeralAlignment="Tabular" Text="100 %" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" />
+
+                        <!-- Piste 2 : Micro -->
+                        <StackPanel x:Name="MicAudioRow" Grid.Row="3" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:SymbolIcon x:Name="MicAudioIcon" Grid.Column="0" Symbol="Mic20" FontSize="17"
+                                               Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="MicAudioTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Micro', 'Microphone'}" />
+                                    <TextBlock x:Name="MicSubtitleText" Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Micro, vers OBS', 'Microphone, to OBS'}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="MicSwitch" Grid.Column="2" VerticalAlignment="Center"
+                                                 FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                 AutomationProperties.Name="{l:Tr 'Micro', 'Microphone'}"
+                                                 Click="Audio_Toggled" />
+                            </Grid>
+                            <Grid x:Name="MicAudioControls" Margin="28,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <Slider x:Name="MicVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                            FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                            AutomationProperties.Name="{l:Tr 'Volume Micro', 'Microphone volume'}"
+                                            ValueChanged="Volume_Changed" />
+                                    <Grid x:Name="MicMeterTrack" Height="3" Margin="2,2,2,0">
+                                        <Border Background="{DynamicResource MeterTrack}" CornerRadius="1.5" />
+                                        <Border x:Name="MicMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5"
+                                                Background="{DynamicResource FaintText}" />
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock x:Name="MicVolumeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"
+                                           FontSize="12" Foreground="{DynamicResource MutedText}" Typography.NumeralAlignment="Tabular" Text="100 %" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Grid.Row="4" Style="{StaticResource InnerDivider}" />
+
+                        <!-- Piste 3 : Retour du PC de stream -->
+                        <StackPanel x:Name="ReturnAudioRow" Grid.Row="5" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:SymbolIcon x:Name="ReturnAudioIcon" Grid.Column="0" Symbol="Headphones20" FontSize="17"
+                                               Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ReturnAudioTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Retour du PC de stream', 'Stream PC return'}" />
+                                    <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Discord et Spotify dans ton casque', 'Discord and Spotify in your headset'}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="ReturnSwitch" Grid.Column="2" VerticalAlignment="Center"
+                                                 FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                 AutomationProperties.Name="{l:Tr 'Retour du PC de stream', 'Stream PC return'}"
+                                                 Click="Return_Toggled" />
+                            </Grid>
+                            <Grid x:Name="ReturnAudioControls" Margin="28,2,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <Slider x:Name="ReturnVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                            FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                            AutomationProperties.Name="{l:Tr 'Volume Retour PC de stream', 'Stream PC return volume'}"
+                                            ValueChanged="LinkVolume_Changed" />
+                                    <Grid x:Name="ReturnMeterTrack" Height="3" Margin="2,2,2,0">
+                                        <Border Background="{DynamicResource MeterTrack}" CornerRadius="1.5" />
+                                        <Border x:Name="ReturnMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5"
+                                                Background="{DynamicResource FaintText}" />
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock x:Name="ReturnVolumeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"
+                                           FontSize="12" Foreground="{DynamicResource MutedText}" Typography.NumeralAlignment="Tabular" Text="100 %" />
+                            </Grid>
+                            <TextBlock x:Name="ReturnStatusText" Margin="28,1,0,0" FontSize="11"
+                                       Foreground="{DynamicResource FaintText}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
-        </Border>
+
+            <!-- ==================== VUE PC DE STREAM (2 COLONNES : 1* / 1.1*) ==================== -->
+            <Grid x:Name="StreamPanel" Grid.Row="2" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="1.1*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Colonne gauche : Composants (Plugin OBS + VB-CABLE) -->
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="18,16,18,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"
+                                   Text="{l:Tr 'Composants', 'Components'}" />
+
+                        <!-- Ligne 1 : Plugin OBS -->
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                    <Border x:Name="ObsBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                            Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                        <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                    </Border>
+                                    <Ellipse x:Name="ObsBadgeMissing" Width="20" Height="20"
+                                             Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                </Grid>
+                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="{l:Tr 'Plugin OBS FenixLink Direct', 'FenixLink Direct OBS Plugin'}" />
+                                    <TextBlock x:Name="ObsPluginStatus" Margin="0,2,0,0" Style="{StaticResource Hint}" />
+                                </StackPanel>
+                                <Button x:Name="ObsPluginInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                        Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                        Content="{l:Tr 'Installer', 'Install'}" Click="ObsPluginInstall_Click" />
+                            </Grid>
+
+                            <Border Margin="30,10,0,0" Padding="10,8" CornerRadius="6" Background="{DynamicResource SunkenBg}">
+                                <TextBlock FontSize="12" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" LineHeight="17">
+                                    <Run Text="{l:Tr 'Dans OBS : ', 'In OBS: '}" /><Run FontWeight="SemiBold" Foreground="{DynamicResource ChalkText}" Text="{l:Tr 'Sources → + → FenixLink (Direct GPU)', 'Sources → + → FenixLink (Direct GPU)'}" /><Run Text="{l:Tr ', puis laisse « Automatique ».', ', then leave “Automatic”.'}" />
+                                </TextBlock>
+                            </Border>
+                        </StackPanel>
+
+                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" />
+
+                        <!-- Ligne 2 : VB-CABLE -->
+                        <StackPanel x:Name="VbCableRow" Grid.Row="3" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                    <Border x:Name="VbBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                            Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                        <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                    </Border>
+                                    <Ellipse x:Name="VbBadgeMissing" Width="20" Height="20"
+                                             Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                </Grid>
+                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="VB-CABLE" />
+                                    <TextBlock x:Name="VbCableProgress" Margin="0,2,0,0" Style="{StaticResource Hint}"
+                                               Text="{l:Tr 'Facultatif. Fait arriver le micro du joueur dans Discord.', 'Optional. Routes the player mic into Discord.'}" />
+                                </StackPanel>
+                                <Button x:Name="VbCableInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                        Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                        Content="{l:Tr 'Installer', 'Install'}" Click="VbCableInstall_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Colonne droite : Audio partagé (2 pistes) -->
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,16,18,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,4">
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="{l:Tr 'Audio partagé', 'Shared audio'}" />
+                            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource TertiaryText}"
+                                       Text="{l:Tr 'OBS exclu, pas d’écho', 'OBS excluded, no echo'}" />
+                        </Grid>
+
+                        <!-- Piste 1 : Son de ce PC -->
+                        <StackPanel x:Name="ShareAudioRow" Grid.Row="1" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:SymbolIcon x:Name="ShareAudioIcon" Grid.Column="0" Symbol="Speaker220" FontSize="17"
+                                               Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ShareAudioTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Son de ce PC', 'This PC’s audio'}" />
+                                    <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Discord, Spotify vers le casque du joueur', 'Discord, Spotify to the player headset'}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="ShareAudioSwitch" Grid.Column="2" VerticalAlignment="Center"
+                                                 FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                 AutomationProperties.Name="{l:Tr 'Son de ce PC', 'This PC’s audio'}"
+                                                 Click="ShareAudio_Toggled" />
+                            </Grid>
+                            <Grid x:Name="ShareAudioControls" Margin="28,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <Slider x:Name="ShareVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                            FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                            AutomationProperties.Name="{l:Tr 'Volume Son de ce PC', 'This PC audio volume'}"
+                                            ValueChanged="LinkVolume_Changed" />
+                                    <Grid x:Name="ShareMeterTrack" Height="3" Margin="2,2,2,0">
+                                        <Border Background="{DynamicResource MeterTrack}" CornerRadius="1.5" />
+                                        <Border x:Name="ShareMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5"
+                                                Background="{DynamicResource FaintText}" />
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock x:Name="ShareVolumeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"
+                                           FontSize="12" Foreground="{DynamicResource MutedText}" Typography.NumeralAlignment="Tabular" Text="100 %" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" />
+
+                        <!-- Piste 2 : Micro du joueur -->
+                        <StackPanel x:Name="MicLinkRow" Grid.Row="3" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:SymbolIcon x:Name="MicLinkIcon" Grid.Column="0" Symbol="Mic20" FontSize="17"
+                                               Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="MicLinkTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Micro du joueur', 'Player mic'}" />
+                                    <TextBlock x:Name="MicLinkStatusText" Style="{StaticResource SettingsRowSub}"
+                                               Text="{l:Tr 'Reçu sur CABLE Input · 5 ms', 'Received on CABLE Input · 5 ms'}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="MicLinkSwitch" Grid.Column="2" VerticalAlignment="Center"
+                                                 FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                 AutomationProperties.Name="{l:Tr 'Micro du joueur', 'Player mic'}"
+                                                 Click="MicLink_Toggled" />
+                            </Grid>
+                            <Grid x:Name="MicLinkControls" Margin="28,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <Slider x:Name="MicLinkVolume" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                            FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                            AutomationProperties.Name="{l:Tr 'Volume Micro du joueur', 'Player mic volume'}"
+                                            ValueChanged="LinkVolume_Changed" />
+                                    <Grid x:Name="MicLinkMeterTrack" Height="3" Margin="2,2,2,0">
+                                        <Border Background="{DynamicResource MeterTrack}" CornerRadius="1.5" />
+                                        <Border x:Name="MicLinkMeter" HorizontalAlignment="Left" Width="0" CornerRadius="1.5"
+                                                Background="{DynamicResource FaintText}" />
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock x:Name="MicLinkVolumeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"
+                                           FontSize="12" Foreground="{DynamicResource MutedText}" Typography.NumeralAlignment="Tabular" Text="100 %" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== VUE RÉGLAGES (FAÇON PARAMÈTRES WINDOWS) ==================== -->
+        <Grid x:Name="SettingsView" Grid.Row="2" Margin="20,0,20,20" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="14" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- En-tête Réglages : bouton retour (flèche, Échap) + titre 20 px -->
+            <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="SettingsBackButton" Style="{StaticResource TitleIconButton}"
+                        Foreground="{DynamicResource ChalkText}"
+                        ToolTip="{l:Tr 'Retour (Échap)', 'Back (Esc)'}"
+                        AutomationProperties.Name="{l:Tr 'Retour', 'Back'}"
+                        Click="CloseSettings_Click">
+                    <ui:SymbolIcon Symbol="ArrowLeft20" FontSize="16" />
+                </Button>
+                <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
+                           FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold"
+                           Text="{l:Tr 'Réglages', 'Settings'}" />
+            </StackPanel>
+
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Colonne gauche : Encodage vidéo, Démarrage, Dépannage -->
+                    <StackPanel Grid.Column="0">
+                        <!-- Groupe Encodage vidéo (PC de jeu uniquement) -->
+                        <StackPanel x:Name="SettingsEncodeGroup" Margin="0,0,0,16">
+                            <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Encodage vidéo', 'Video encoding'}" />
+                            <Border Style="{StaticResource SettingsRowTop}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Codec', 'Codec'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'AV1 et HEVC demandent un GPU récent', 'AV1 and HEVC require a recent GPU'}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="CodecCombo" Grid.Column="2" Width="136" VerticalAlignment="Center"
+                                              FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                              SelectionChanged="Direct_Changed" DisplayMemberPath="Label"
+                                              AutomationProperties.Name="{l:Tr 'Codec', 'Codec'}" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource SettingsRowBottom}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Débit', 'Bitrate'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Gigabit filaire : jusqu’à 150 Mb/s', 'Wired Gigabit: up to 150 Mbps'}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="BitrateCombo" Grid.Column="2" Width="136" VerticalAlignment="Center"
+                                              FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                              SelectionChanged="Direct_Changed" DisplayMemberPath="Label"
+                                              AutomationProperties.Name="{l:Tr 'Débit', 'Bitrate'}" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Groupe Démarrage -->
+                        <StackPanel Margin="0,0,0,16">
+                            <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Démarrage', 'Startup'}" />
+                            <Border x:Name="AutostartRowBorder" Style="{StaticResource SettingsRowTop}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Lancer avec Windows', 'Start with Windows'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Démarre réduit dans la zone de notification', 'Starts minimized in the system tray'}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AutostartStateText" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                   FontSize="12.5" Foreground="{DynamicResource MutedText}"
+                                                   Text="{l:Tr 'Désactivé', 'Off'}" />
+                                        <ui:ToggleSwitch x:Name="AutostartSwitch" VerticalAlignment="Center"
+                                                         FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                         AutomationProperties.Name="{l:Tr 'Lancer avec Windows', 'Start with Windows'}"
+                                                         Click="Options_Toggled" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="AutoStreamRow" Style="{StaticResource SettingsRowBottom}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Passer en direct au lancement', 'Go live on launch'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Se met en veille tant qu’OBS est fermé', 'Stays idle while OBS is closed'}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AutoStreamStateText" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                   FontSize="12.5" Foreground="{DynamicResource MutedText}"
+                                                   Text="{l:Tr 'Désactivé', 'Off'}" />
+                                        <ui:ToggleSwitch x:Name="AutoStreamSwitch" VerticalAlignment="Center"
+                                                         FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                         AutomationProperties.Name="{l:Tr 'Passer en direct au lancement', 'Go live on launch'}"
+                                                         Click="Options_Toggled" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Groupe Dépannage -->
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Dépannage', 'Troubleshooting'}" />
+                            <Border Style="{StaticResource SettingsRowSingle}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" VerticalAlignment="Center" Style="{StaticResource SettingsRowLabel}"
+                                               Text="{l:Tr 'Journaux et écrans', 'Logs and displays'}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                                Content="{l:Tr 'Ouvrir les journaux', 'Open logs'}" Click="OpenLogs_Click" />
+                                        <Button Margin="8,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                                Content="{l:Tr 'Actualiser', 'Refresh'}" Click="RefreshDisplays_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Colonne droite : Périphériques audio, À propos -->
+                    <StackPanel Grid.Column="2">
+                        <!-- Groupe Périphériques audio -->
+                        <StackPanel Margin="0,0,0,16">
+                            <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Périphériques audio', 'Audio devices'}" />
+
+                            <StackPanel x:Name="GameAudioSettings">
+                                <Border Style="{StaticResource SettingsRowTop}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Son capturé', 'Captured audio'}" />
+                                            <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Envoyé à OBS', 'Sent to OBS'}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="SystemDeviceCombo" Grid.Column="2" VerticalAlignment="Center"
+                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                  SelectionChanged="AudioDevice_Changed"
+                                                  AutomationProperties.Name="{l:Tr 'Son capturé', 'Captured audio'}" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource SettingsRowMid}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Micro', 'Microphone'}" />
+                                            <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Envoyé à OBS et Discord', 'Sent to OBS and Discord'}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="MicDeviceCombo" Grid.Column="2" VerticalAlignment="Center"
+                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                  SelectionChanged="AudioDevice_Changed"
+                                                  AutomationProperties.Name="{l:Tr 'Micro', 'Microphone'}" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource SettingsRowBottom}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Casque', 'Headset'}" />
+                                            <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Reçoit le retour du PC de stream', 'Receives stream PC return'}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="ReturnDeviceCombo" Grid.Column="2" VerticalAlignment="Center"
+                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                  SelectionChanged="ReturnDevice_Changed"
+                                                  AutomationProperties.Name="{l:Tr 'Casque', 'Headset'}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel x:Name="StreamAudioSettings" Visibility="Collapsed">
+                                <Border Style="{StaticResource SettingsRowSingle}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Sortie du micro joueur', 'Player mic output'}" />
+                                            <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'VB-CABLE pour Discord', 'VB-CABLE for Discord'}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="MicOutputCombo" Grid.Column="2" VerticalAlignment="Center"
+                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                  SelectionChanged="MicOutput_Changed"
+                                                  AutomationProperties.Name="{l:Tr 'Sortie du micro joueur', 'Player mic output'}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Groupe À propos -->
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'À propos', 'About'}" />
+                            <Border x:Name="AboutVersionRowBorder" Style="{StaticResource SettingsRowSingle}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="FenixLink 2.0.1" />
+                                        <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
+                                                   Text="{l:Tr 'À jour', 'Up to date'}" />
+                                    </StackPanel>
+                                    <Button x:Name="CheckUpdateButton" Grid.Column="2" VerticalAlignment="Center"
+                                            Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                            Content="{l:Tr 'Rechercher une mise à jour', 'Check for updates'}"
+                                            Click="CheckUpdate_Click" />
+                                </Grid>
+                            </Border>
+                            <Border x:Name="SettingsObsPluginRow" Style="{StaticResource SettingsRowBottom}" Visibility="Collapsed">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Plugin OBS', 'OBS plugin'}" />
+                                        <TextBlock x:Name="SettingsObsStatusText" Style="{StaticResource SettingsRowSub}" />
+                                    </StackPanel>
+                                    <Button x:Name="InstallPluginMoreButton" Grid.Column="2" VerticalAlignment="Center"
+                                            Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                            Content="{l:Tr 'Réinstaller', 'Reinstall'}" Click="ObsPluginInstall_Click" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </ui:FluentWindow>

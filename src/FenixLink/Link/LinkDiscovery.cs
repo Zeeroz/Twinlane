@@ -16,7 +16,7 @@ using static FenixLink.Util.Loc;
 namespace FenixLink.Link;
 
 /// <summary>Un autre FenixLink vu sur le réseau local.</summary>
-public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc);
+public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc, bool StreamActive = false);
 
 /// <summary>
 /// Découverte des PC sans configuration : chaque FenixLink annonce son rôle par diffusion UDP
@@ -90,7 +90,7 @@ internal sealed class LinkDiscovery : IDisposable
                 var parts = Encoding.UTF8.GetString(data).Split('|');
                 if (parts.Length < 5 || parts[0] != Magic || parts[1] == _instanceId) continue;
                 var role = parts[2] == "stream" ? PcRole.Stream : PcRole.Game;
-                var peer = new LinkPeer(parts[1], parts[3], role, parts[4] == "1", parts.Length > 5 && parts[5] == "1", from.Address, DateTime.UtcNow);
+                var peer = new LinkPeer(parts[1], parts[3], role, parts[4] == "1", parts.Length > 5 && parts[5] == "1", from.Address, DateTime.UtcNow, parts.Length > 6 && parts[6] == "1");
                 if (!_peers.ContainsKey(peer.InstanceId))
                     Log.Info($"Découverte : {peer.Machine} ({peer.Role}, {peer.Address}) retour={peer.WantsReturn} micro={peer.WantsMic}");
                 _peers[peer.InstanceId] = peer;

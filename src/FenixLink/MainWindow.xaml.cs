@@ -3,17 +3,25 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using FenixLink.Audio;
 using FenixLink.Capture;
 using FenixLink.Core;
 using FenixLink.Direct;
 using FenixLink.Util;
+using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 using static FenixLink.Util.Loc;
+using Button = System.Windows.Controls.Button;
+using RadioButton = System.Windows.Controls.RadioButton;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace FenixLink;
 
@@ -23,17 +31,15 @@ public partial class MainWindow : FluentWindow
 {
     private readonly Choice[] Resolutions =
     {
-        new("Native", 0),
-        new("2160p", 2160),
-        new("1440p", 1440),
-        new("1080p", 1080),
-        new("900p", 900),
-        new("720p", 720),
+        new(T("Native", "Native"), 0),
+        new("3840 × 2160 (4K)", 2160),
+        new("2560 × 1440 (1440p)", 1440),
+        new(T("1920 × 1080 (mise à l’échelle GPU)", "1920 × 1080 (GPU scaled)"), 1080),
+        new("1600 × 900 (900p)", 900),
+        new("1280 × 720 (720p)", 720),
     };
 
-    private static string FpsUnit => T("i/s", "fps");
-
-    private readonly Choice[] FpsChoices = new[] { 30, 60, 120, 144 }.Select(f => new Choice($"{f} {FpsUnit}", f)).ToArray();
+    private static readonly int[] FpsValues = { 30, 60, 120, 144 };
 
     private readonly Choice[] CodecChoices =
     {
@@ -42,7 +48,8 @@ public partial class MainWindow : FluentWindow
         new("AV1 (RTX 4000+)", (int)DirectVideoCodec.Av1),
     };
 
-    private readonly Choice[] BitrateChoices = new[] { 40, 60, 80, 120, 150 }.Select(b => new Choice($"{b} Mbps", b)).ToArray();
+    private readonly Choice[] BitrateChoices = new[] { 40, 60, 80, 120, 150 }
+        .Select(b => new Choice(T($"{b} Mb/s", $"{b} Mbps"), b)).ToArray();
 
     private readonly AppSettings _s = App.Settings;
     private readonly StreamEngine _engine = App.Engine;
@@ -53,13 +60,23 @@ public partial class MainWindow : FluentWindow
     private readonly Process _process = Process.GetCurrentProcess();
 
     private List<DisplayInfo> _displays = new();
+    private DisplayInfo? _selectedDisplay;
+    private readonly List<(DisplayInfo Display, RadioButton Radio, Border NumBox, TextBlock NumText)> _displayTiles = new();
+    private readonly List<(int Fps, RadioButton Radio)> _fpsButtons = new();
+
     private UpdateInfo? _update;
+    private DateTime? _lastUpdateCheck;
     private bool _loading = true;
     private bool _inSettings;
     private bool _exiting;
     private bool _closed;
     private bool _updating;
+    private bool _previewOpaqueBg;
+    private bool _pulseActive;
+    private Storyboard? _pulseStoryboard;
     private float _sysLevel, _micLevel, _returnLevel, _shareLevel, _micLinkLevel;
+    private double _lastCpuPct;
+    private double _lastFps;
     private long _lastFrames;
     private TimeSpan _lastCpu;
     private double _lastStatTime;
@@ -77,15 +94,23 @@ public partial class MainWindow : FluentWindow
         _s.ForwardMic = true;
 
         ResolutionCombo.ItemsSource = Resolutions;
-        FpsCombo.ItemsSource = FpsChoices;
         CodecCombo.ItemsSource = CodecChoices;
         BitrateCombo.ItemsSource = BitrateChoices;
+        BuildFpsSegmented();
         LoadDisplays();
         LoadAudioDevices();
         ApplySettingsToUi();
         RefreshObsPluginStatus();
         UpdateUiState();
         _loading = false;
+
+        Loaded += (_, _) =>
+        {
+            if (!_previewOpaqueBg)
+                SystemThemeWatcher.Watch(this, WindowBackdropType.Mica, updateAccents: false);
+            UpdatePulseAnimation(_pulseActive);
+        };
+        PreviewKeyDown += MainWindow_PreviewKeyDown;
 
         _engine.StateChanged += (_, _) => Dispatcher.BeginInvoke(UpdateUiState);
         _uiTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
@@ -98,9 +123,50 @@ public partial class MainWindow : FluentWindow
         _updateTimer.Tick += async (_, _) =>
         {
             _updateTimer.Interval = TimeSpan.FromHours(6);
-            if (_s.CheckUpdates) await CheckForUpdateAsync();
+            if (_s.CheckUpdates) await CheckForUpdateAsync(manual: false);
         };
         _updateTimer.Start();
+    }
+
+    public void ForceOpaquePreviewBackground(bool opaque)
+    {
+        _previewOpaqueBg = opaque;
+        RootGrid.SetResourceReference(Panel.BackgroundProperty, opaque ? "WindowBg" : "");
+        if (!opaque) RootGrid.Background = Brushes.Transparent;
+    }
+
+    public void OnThemeApplied()
+    {
+        if (_previewOpaqueBg)
+            RootGrid.SetResourceReference(Panel.BackgroundProperty, "WindowBg");
+        UpdateDisplayTileVisuals();
+        UpdateAudioTrackVisuals();
+        UpdateUiState();
+    }
+
+    // --- Raccourcis clavier (Ctrl+L, Ctrl+,, Échap) ---
+
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _inSettings)
+        {
+            SetSettingsPage(false);
+            e.Handled = true;
+            return;
+        }
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            if (e.Key == Key.L)
+            {
+                ToggleMainAction();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.OemComma)
+            {
+                SetSettingsPage(!_inSettings);
+                e.Handled = true;
+            }
+        }
     }
 
     // --- Navigation Principal / Réglages ---
@@ -108,11 +174,14 @@ public partial class MainWindow : FluentWindow
     public void SetSettingsPage(bool open)
     {
         _inSettings = open;
-        MainNavBar.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-        SettingsNavBar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        TitleNavPanel.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
         MainView.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
         SettingsView.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        FooterBar.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        if (open)
+        {
+            RefreshObsPluginStatus();
+            UpdateStartupStateLabels();
+        }
     }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => SetSettingsPage(true);
@@ -120,30 +189,51 @@ public partial class MainWindow : FluentWindow
 
     // --- Mises à jour ---
 
-    private async System.Threading.Tasks.Task CheckForUpdateAsync()
+    private async Task CheckForUpdateAsync(bool manual)
     {
         if (_updating || !Updater.IsConfigured) return;
+        if (manual)
+        {
+            CheckUpdateButton.IsEnabled = false;
+            UpdateStatusText.Text = T("Recherche en cours…", "Checking…");
+        }
         try
         {
             var update = await Updater.CheckAsync();
-            if (update == null) return;
+            _lastUpdateCheck = DateTime.Now;
+            if (update == null)
+            {
+                UpdateStatusText.Text = T($"À jour · vérifié à {_lastUpdateCheck:HH:mm}", $"Up to date · checked at {_lastUpdateCheck:HH:mm}");
+                return;
+            }
             _update = update;
+            UpdateStatusText.Text = T($"Version {update.Version} disponible", $"Version {update.Version} available");
             ShowNotice(T($"FenixLink {update.Version} disponible", $"FenixLink {update.Version} available"),
                 T("Mise à jour rapide avec redémarrage.", "Quick update with restart."), showUpdateButton: true);
         }
-        catch { /* ignoré */ }
+        catch
+        {
+            if (manual)
+                UpdateStatusText.Text = T("Impossible de vérifier les mises à jour.", "Could not check for updates.");
+        }
+        finally
+        {
+            if (manual) CheckUpdateButton.IsEnabled = true;
+        }
     }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await CheckForUpdateAsync(manual: true);
 
     private void ShowNotice(string title, string text, bool showUpdateButton)
     {
-        UpdateTitle.Text = title;
-        UpdateText.Text = text;
+        UpdateBar.Title = title;
+        UpdateBar.Message = text;
         UpdateButtons.Visibility = showUpdateButton ? Visibility.Visible : Visibility.Collapsed;
-        UpdateBar.Visibility = Visibility.Visible;
+        UpdateBar.IsOpen = true;
         if (!showUpdateButton)
         {
             var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-            t.Tick += (_, _) => { t.Stop(); if (UpdateButtons.Visibility != Visibility.Visible) UpdateBar.Visibility = Visibility.Collapsed; };
+            t.Tick += (_, _) => { t.Stop(); if (UpdateButtons.Visibility != Visibility.Visible) UpdateBar.IsOpen = false; };
             t.Start();
         }
     }
@@ -157,35 +247,167 @@ public partial class MainWindow : FluentWindow
         if (_update == null) return;
         if (_engine.IsRunning)
         {
-            UpdateText.Text = T("Coupe le direct avant de mettre à jour.", "Stop the stream before updating.");
+            UpdateBar.Message = T("Coupe le direct avant de mettre à jour.", "Stop the stream before updating.");
             return;
         }
         _updating = true;
         UpdateInstallButton.IsEnabled = false;
-        var progress = new Progress<string>(m => UpdateText.Text = m);
+        var progress = new Progress<string>(m => UpdateBar.Message = m);
         try { await Updater.DownloadAndApplyAsync(_update, progress, () => ((App)Application.Current).ExitApp()); }
         catch (Exception ex)
         {
             Log.Error("Mise à jour échouée", ex);
-            UpdateText.Text = ex.Message;
+            UpdateBar.Message = ex.Message;
             UpdateInstallButton.IsEnabled = true;
             _updating = false;
         }
     }
 
-    private void UpdateLater_Click(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
+    private void UpdateLater_Click(object sender, RoutedEventArgs e) => UpdateBar.IsOpen = false;
 
-    // --- Matériel ---
+    // --- Matériel (Tuiles radio d'écrans + Contrôle segmenté FPS + Audio) ---
+
+    private void BuildFpsSegmented()
+    {
+        FpsSegmentedGrid.Children.Clear();
+        _fpsButtons.Clear();
+        foreach (int fps in FpsValues)
+        {
+            var rb = new RadioButton
+            {
+                GroupName = "FpsGroup",
+                Style = (Style)FindResource("SegmentedItemRadio"),
+                Content = fps.ToString(),
+                Padding = new Thickness(0),
+                Margin = new Thickness(1, 0, 1, 0),
+                Tag = fps,
+            };
+            AutomationProperties.SetName(rb, T($"{fps} images par seconde", $"{fps} frames per second"));
+            rb.Checked += FpsRadio_Checked;
+            FpsSegmentedGrid.Children.Add(rb);
+            _fpsButtons.Add((fps, rb));
+        }
+    }
+
+    private void FpsRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not RadioButton { Tag: int fps }) return;
+        _s.Fps = fps;
+        _s.Save();
+        UpdateUiState();
+    }
 
     private void LoadDisplays()
     {
         try { _displays = DisplayEnumerator.Enumerate(); }
         catch (Exception ex) { _displays = new List<DisplayInfo>(); ShowError(ex.Message); }
 
-        DisplayCombo.ItemsSource = _displays;
-        DisplayCombo.SelectedItem = _displays.FirstOrDefault(d => d.DeviceName == _s.DisplayDeviceName)
-                                    ?? _displays.FirstOrDefault(d => d.IsPrimary)
-                                    ?? _displays.FirstOrDefault();
+        _selectedDisplay = _displays.FirstOrDefault(d => d.DeviceName == _s.DisplayDeviceName)
+                        ?? _displays.FirstOrDefault(d => d.IsPrimary)
+                        ?? _displays.FirstOrDefault();
+
+        BuildDisplayTiles();
+    }
+
+    private void BuildDisplayTiles()
+    {
+        DisplayTilesGrid.Children.Clear();
+        _displayTiles.Clear();
+
+        foreach (var d in _displays)
+        {
+            string displayName = d.IsPrimary
+                ? T("Principal", "Primary")
+                : (_displays.Count == 2 && (d.FriendlyName == "Moniteur" || d.FriendlyName == "Monitor"))
+                    ? T("Secondaire", "Secondary")
+                    : d.FriendlyName;
+
+            var numText = new TextBlock
+            {
+                Text = d.Index.ToString(),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var numBox = new Border
+            {
+                Width = 26,
+                Height = 18,
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = numText,
+            };
+
+            var nameText = new TextBlock
+            {
+                Text = displayName,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            nameText.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+
+            var specText = new TextBlock
+            {
+                Text = d.Spec,
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            specText.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
+
+            var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            textStack.Children.Add(nameText);
+            textStack.Children.Add(specText);
+
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(numBox, 0);
+            Grid.SetColumn(textStack, 1);
+            row.Children.Add(numBox);
+            row.Children.Add(textStack);
+
+            var rb = new RadioButton
+            {
+                GroupName = "DisplayTileGroup",
+                Style = (Style)FindResource("DisplayTileRadio"),
+                Content = row,
+                Margin = new Thickness(4, 0, 4, 8),
+                IsChecked = d == _selectedDisplay,
+                Tag = d,
+                ToolTip = $"{d.FriendlyName} ({d.AdapterName})",
+            };
+            AutomationProperties.SetName(rb, $"{displayName}, {d.Spec}");
+            rb.Checked += DisplayTile_Checked;
+
+            DisplayTilesGrid.Children.Add(rb);
+            _displayTiles.Add((d, rb, numBox, numText));
+        }
+
+        UpdateDisplayTileVisuals();
+    }
+
+    private void UpdateDisplayTileVisuals()
+    {
+        foreach (var (d, rb, numBox, numText) in _displayTiles)
+        {
+            string key = rb.IsChecked == true ? "ChalkText" : "FaintText";
+            numBox.SetResourceReference(Border.BorderBrushProperty, key);
+            numText.SetResourceReference(TextBlock.ForegroundProperty, key);
+        }
+    }
+
+    private void DisplayTile_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: DisplayInfo d }) return;
+        _selectedDisplay = d;
+        UpdateDisplayTileVisuals();
+        if (_loading) return;
+        _s.DisplayDeviceName = d.DeviceName;
+        _s.Save();
+        UpdateUiState();
     }
 
     private void LoadAudioDevices()
@@ -206,12 +428,26 @@ public partial class MainWindow : FluentWindow
         micOuts[0] = new AudioDeviceInfo(AudioDevices.DefaultId, T("VB-CABLE (automatique)", "VB-CABLE (automatic)"));
         MicOutputCombo.ItemsSource = micOuts;
         MicOutputCombo.SelectedItem = micOuts.FirstOrDefault(d => d.Id == _s.MicOutputDeviceId) ?? micOuts[0];
+
+        UpdateMicSubtitle();
+    }
+
+    private void UpdateMicSubtitle()
+    {
+        if (MicDeviceCombo.SelectedItem is AudioDeviceInfo md && !string.IsNullOrEmpty(md.Id))
+            MicSubtitleText.Text = T($"{md.Name}, vers OBS", $"{md.Name}, to OBS");
+        else
+            MicSubtitleText.Text = T("Micro, vers OBS", "Microphone, to OBS");
     }
 
     private void ApplySettingsToUi()
     {
         ResolutionCombo.SelectedItem = Resolutions.FirstOrDefault(r => r.Value == _s.TargetHeight) ?? Resolutions[3];
-        FpsCombo.SelectedItem = FpsChoices.FirstOrDefault(f => f.Value == _s.Fps) ?? FpsChoices[1];
+        foreach (var (fps, rb) in _fpsButtons)
+            rb.IsChecked = fps == _s.Fps;
+        if (!_fpsButtons.Any(x => x.Radio.IsChecked == true) && _fpsButtons.Count > 1)
+            _fpsButtons[1].Radio.IsChecked = true;
+
         CodecCombo.SelectedItem = CodecChoices.FirstOrDefault(c => c.Value == (int)_s.DirectCodec) ?? CodecChoices[0];
         BitrateCombo.SelectedItem = BitrateChoices.FirstOrDefault(b => b.Value == _s.DirectBitrateMbps) ?? BitrateChoices[2];
 
@@ -221,53 +457,83 @@ public partial class MainWindow : FluentWindow
         MicVolume.Value = _s.MicrophoneVolume;
         ReturnSwitch.IsChecked = _s.ReturnAudio;
         ReturnVolume.Value = _s.ReturnVolume;
+        ShareAudioSwitch.IsChecked = _s.ShareAudio;
         ShareVolume.Value = _s.ShareVolume;
         MicLinkVolume.Value = _s.MicLinkVolume;
         MicLinkSwitch.IsChecked = _s.ReceiveMic;
 
         AutostartSwitch.IsChecked = Autostart.IsEnabled;
         AutoStreamSwitch.IsChecked = _s.AutoStartStream;
-        AppVersionRun.Text = $"FenixLink {Updater.CurrentVersion} · Direct GPU";
+        AppVersionRun.Text = $"FenixLink {Updater.CurrentVersion}";
+        UpdateStartupStateLabels();
         UpdateVolumeTexts();
-        UpdateAudioRowOpacities();
+        UpdateAudioTrackVisuals();
     }
 
-    private void UpdateAudioRowOpacities()
+    private void UpdateStartupStateLabels()
     {
-        SystemAudioRow.Opacity = _s.SystemAudio ? 1.0 : 0.42;
-        MicAudioRow.Opacity = _s.Microphone ? 1.0 : 0.42;
-        ReturnAudioRow.Opacity = _s.ReturnAudio ? 1.0 : 0.42;
-        MicLinkRow.Opacity = _s.ReceiveMic ? 1.0 : 0.42;
+        AutostartStateText.Text = AutostartSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
+        AutoStreamStateText.Text = AutoStreamSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
     }
 
-    // --- Plugin OBS ---
+    private void UpdateAudioTrackVisuals()
+    {
+        ApplyTrackVisual(_s.SystemAudio, SystemAudioControls, SystemAudioIcon, SystemAudioTitle);
+        ApplyTrackVisual(_s.Microphone, MicAudioControls, MicAudioIcon, MicAudioTitle);
+        ApplyTrackVisual(_s.ReturnAudio, ReturnAudioControls, ReturnAudioIcon, ReturnAudioTitle);
+        ApplyTrackVisual(_s.ShareAudio, ShareAudioControls, ShareAudioIcon, ShareAudioTitle);
+        ApplyTrackVisual(_s.ReceiveMic, MicLinkControls, MicLinkIcon, MicLinkTitle);
+    }
+
+    private static void ApplyTrackVisual(bool enabled, FrameworkElement controls, SymbolIcon icon, TextBlock title)
+    {
+        controls.Opacity = enabled ? 1.0 : 0.4;
+        icon.SetResourceReference(Control.ForegroundProperty, enabled ? "ChalkText" : "FaintText");
+        title.SetResourceReference(TextBlock.ForegroundProperty, enabled ? "ChalkText" : "MutedText");
+    }
+
+    // --- Plugin OBS & VB-CABLE ---
 
     private void RefreshObsPluginStatus()
     {
         var state = ObsPluginInstaller.GetState();
+        bool installed = state == ObsPluginState.Installed;
+        ObsBadgeInstalled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+        ObsBadgeMissing.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+
         switch (state)
         {
             case ObsPluginState.Installed:
-                ObsPluginInstallButton.Content = T("Installé", "Installed");
-                ObsPluginInstallButton.Appearance = ControlAppearance.Secondary;
-                ObsPluginInstallButton.Foreground = (Brush)FindResource("LiveGreen");
-                ObsPluginStatus.Text = T("Source « FenixLink (Direct GPU) » prête", "“FenixLink (Direct GPU)” ready in OBS");
+                ObsPluginInstallButton.Style = (Style)FindResource("SecondaryActionButton");
+                ObsPluginInstallButton.Content = T("Réinstaller", "Reinstall");
+                ObsPluginInstallButton.IsEnabled = true;
+                ObsPluginStatus.Text = T($"Installé · version {Updater.CurrentVersion}", $"Installed · version {Updater.CurrentVersion}");
+                SettingsObsStatusText.Text = ObsPluginStatus.Text;
+                InstallPluginMoreButton.Content = T("Réinstaller", "Reinstall");
                 break;
             case ObsPluginState.Outdated:
+                ObsPluginInstallButton.Style = (Style)FindResource("PrimaryActionButton");
                 ObsPluginInstallButton.Content = T("Mettre à jour", "Update");
-                ObsPluginInstallButton.Appearance = ControlAppearance.Primary;
-                ObsPluginInstallButton.Foreground = (Brush)FindResource("WindowBg");
+                ObsPluginInstallButton.IsEnabled = true;
                 ObsPluginStatus.Text = T("Mise à jour disponible", "Update available");
+                SettingsObsStatusText.Text = ObsPluginStatus.Text;
+                InstallPluginMoreButton.Content = T("Mettre à jour", "Update");
                 break;
             case ObsPluginState.NotInstalled:
+                ObsPluginInstallButton.Style = (Style)FindResource("PrimaryActionButton");
                 ObsPluginInstallButton.Content = T("Installer", "Install");
-                ObsPluginInstallButton.Appearance = ControlAppearance.Primary;
-                ObsPluginInstallButton.Foreground = (Brush)FindResource("WindowBg");
-                ObsPluginStatus.Text = T("Source directe (~3 ms) pour OBS", "Direct ~3 ms source for OBS");
+                ObsPluginInstallButton.IsEnabled = true;
+                ObsPluginStatus.Text = T("Non installé · réception GPU (~3 ms)", "Not installed · GPU receiver (~3 ms)");
+                SettingsObsStatusText.Text = ObsPluginStatus.Text;
+                InstallPluginMoreButton.Content = T("Installer", "Install");
                 break;
             default:
+                ObsPluginInstallButton.Style = (Style)FindResource("SecondaryActionButton");
+                ObsPluginInstallButton.Content = T("Indisponible", "Unavailable");
                 ObsPluginInstallButton.IsEnabled = false;
-                ObsPluginStatus.Text = T("Absent de cette build", "Not bundled");
+                ObsPluginStatus.Text = T("Absent de cette build", "Not bundled in this build");
+                SettingsObsStatusText.Text = ObsPluginStatus.Text;
+                InstallPluginMoreButton.IsEnabled = false;
                 break;
         }
     }
@@ -307,18 +573,30 @@ public partial class MainWindow : FluentWindow
 
     // --- Rôle & Direct ---
 
-    private void RoleGame_Click(object sender, RoutedEventArgs e) => SetRole(PcRole.Game);
-    private void RoleStream_Click(object sender, RoutedEventArgs e) => SetRole(PcRole.Stream);
+    private void RoleGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) SetRole(PcRole.Game);
+    }
+
+    private void RoleStream_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_loading) SetRole(PcRole.Stream);
+    }
 
     public void SetRole(PcRole role)
     {
-        if (role == _s.Role) return;
+        if (role == _s.Role)
+        {
+            UpdateUiState();
+            return;
+        }
         if (role == PcRole.Stream && _engine.IsRunning) StopStream();
         _s.Role = role;
         _s.Save();
         StreamEngine.ApplyProcessPriority(role == PcRole.Game);
         HideError();
         ApplyLink();
+        RefreshObsPluginStatus();
         UpdateUiState();
     }
 
@@ -326,7 +604,7 @@ public partial class MainWindow : FluentWindow
     {
         if (_engine.IsRunning) return;
         HideError();
-        if (DisplayCombo.SelectedItem is not DisplayInfo display)
+        if (_selectedDisplay == null)
         {
             ShowError(T("Aucun écran sélectionné.", "No display selected."));
             return;
@@ -335,7 +613,7 @@ public partial class MainWindow : FluentWindow
         {
             _s.Transport = TransportMode.Direct;
             _s.Save();
-            _engine.Start(_s, display);
+            _engine.Start(_s, _selectedDisplay);
             _lastFrames = 0;
         }
         catch (Exception ex)
@@ -360,7 +638,12 @@ public partial class MainWindow : FluentWindow
         {
             _s.ShareAudio = !_link.IsSharing;
             _s.Save();
+            _loading = true;
+            ShareAudioSwitch.IsChecked = _s.ShareAudio;
+            _loading = false;
             ApplyLink();
+            UpdateAudioTrackVisuals();
+            UpdateVolumeTexts();
             UpdateUiState();
         }
         else if (_engine.IsRunning) StopStream();
@@ -374,22 +657,84 @@ public partial class MainWindow : FluentWindow
         ((App)Application.Current).UpdateTray(IsStreamPc ? _link.IsSharing : _engine.State == EngineState.Live, _s.Role);
     }
 
+    // --- Animation unique de la ligne de lien (respecte SystemParameters.ClientAreaAnimation) ---
+
+    private void LinkTrackGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_pulseActive) StartPulseStoryboard();
+    }
+
+    private void UpdatePulseAnimation(bool active)
+    {
+        _pulseActive = active;
+        bool allowAnimation = SystemParameters.ClientAreaAnimation;
+        if (!active || !allowAnimation)
+        {
+            StopPulseStoryboard();
+            LinkPulseCanvas.Visibility = Visibility.Collapsed;
+            return;
+        }
+        LinkPulseCanvas.Visibility = Visibility.Visible;
+        StartPulseStoryboard();
+    }
+
+    private void StartPulseStoryboard()
+    {
+        double width = LinkTrackGrid.ActualWidth;
+        if (width <= 10) return;
+
+        StopPulseStoryboard();
+        var sb = new Storyboard { RepeatBehavior = RepeatBehavior.Forever };
+
+        var move = new DoubleAnimation
+        {
+            From = 0,
+            To = width,
+            Duration = TimeSpan.FromSeconds(1.6),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+        };
+        Storyboard.SetTarget(move, LinkPulseTransform);
+        Storyboard.SetTargetProperty(move, new PropertyPath(TranslateTransform.XProperty));
+
+        var fade = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(1.6) };
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromPercent(0.0)));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0.15)));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0.85)));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromPercent(1.0)));
+        Storyboard.SetTarget(fade, LinkPulseDot);
+        Storyboard.SetTargetProperty(fade, new PropertyPath(OpacityProperty));
+
+        sb.Children.Add(move);
+        sb.Children.Add(fade);
+        _pulseStoryboard = sb;
+        sb.Begin(this, isControllable: true);
+    }
+
+    private void StopPulseStoryboard()
+    {
+        if (_pulseStoryboard == null) return;
+        try { _pulseStoryboard.Stop(this); } catch { /* ignoré */ }
+        _pulseStoryboard = null;
+    }
+
     // --- État de l'interface ---
 
     private void UpdateUiState()
     {
         bool stream = IsStreamPc;
-        RoleGameButton.Appearance = stream ? ControlAppearance.Transparent : ControlAppearance.Secondary;
-        RoleStreamButton.Appearance = stream ? ControlAppearance.Secondary : ControlAppearance.Transparent;
-        RoleGameButton.Background = (Brush)FindResource(stream ? "SurfaceBg" : "SurfaceElevated");
-        RoleStreamButton.Background = (Brush)FindResource(stream ? "SurfaceElevated" : "SurfaceBg");
-        RoleGameButton.Foreground = (Brush)FindResource(stream ? "MutedText" : "ChalkText");
-        RoleStreamButton.Foreground = (Brush)FindResource(stream ? "ChalkText" : "MutedText");
+        bool wasLoading = _loading;
+        _loading = true;
+        RoleGameButton.IsChecked = !stream;
+        RoleStreamButton.IsChecked = stream;
+        _loading = wasLoading;
 
-        StreamPanel.Visibility = StreamAudioSettings.Visibility = stream ? Visibility.Visible : Visibility.Collapsed;
-        GamePanel.Visibility = GameAudioSettings.Visibility = SettingsEncodeCard.Visibility = AutoStreamRow.Visibility =
+        StreamPanel.Visibility = StreamAudioSettings.Visibility = SettingsObsPluginRow.Visibility =
+            stream ? Visibility.Visible : Visibility.Collapsed;
+        GamePanel.Visibility = GameAudioSettings.Visibility = SettingsEncodeGroup.Visibility = AutoStreamRow.Visibility =
             stream ? Visibility.Collapsed : Visibility.Visible;
-        InstallPluginMoreButton.Visibility = stream ? Visibility.Collapsed : Visibility.Visible;
+
+        AutostartRowBorder.Style = (Style)FindResource(stream ? "SettingsRowSingle" : "SettingsRowTop");
+        AboutVersionRowBorder.Style = (Style)FindResource(stream ? "SettingsRowTop" : "SettingsRowSingle");
 
         if (stream)
         {
@@ -399,73 +744,203 @@ public partial class MainWindow : FluentWindow
 
         bool running = _engine.IsRunning;
         bool live = _engine.State == EngineState.Live;
-        DisplayCombo.IsEnabled = ResolutionCombo.IsEnabled = FpsCombo.IsEnabled = !running;
-        CodecCombo.IsEnabled = BitrateCombo.IsEnabled = !running;
+        bool connected = live && _engine.Connections > 0;
 
-        StartLabel.Text = running ? T("Couper le direct", "Stop") : T("Passer en direct", "Go live");
-        StartIcon.Symbol = running ? SymbolRegular.Stop20 : SymbolRegular.Play20;
-        StartButton.Appearance = running ? ControlAppearance.Secondary : ControlAppearance.Primary;
-        StartButton.Foreground = (Brush)FindResource(running ? "ChalkText" : "WindowBg");
+        foreach (var (_, rb, _, _) in _displayTiles) rb.IsEnabled = !running;
+        foreach (var (_, rb) in _fpsButtons) rb.IsEnabled = !running;
+        ResolutionCombo.IsEnabled = CodecCombo.IsEnabled = BitrateCombo.IsEnabled = !running;
 
-        var (text, dot) = _engine.State switch
+        // Bouton principal dans la carte Lien
+        StartLabel.Text = running ? T("Couper le direct", "Stop streaming") : T("Passer en direct", "Go live");
+        StartIcon.Symbol = running ? SymbolRegular.Stop16 : SymbolRegular.Play16;
+        StartButton.Style = (Style)FindResource(running ? "SecondaryActionButton" : "PrimaryActionButton");
+
+        // Pastille & titre (Vert = direct uniquement ; gris sinon)
+        StatusText.Text = _engine.State switch
         {
-            EngineState.Live => (T("En direct", "Live"), Rgb(0x3D, 0xDC, 0x84)),
-            EngineState.Starting => (T("Démarrage…", "Starting…"), Rgb(0xFF, 0xB0, 0x40)),
-            EngineState.Recovering => (T("Reconnexion…", "Reconnecting…"), Rgb(0xFF, 0xB0, 0x40)),
-            EngineState.Error => (T("Erreur", "Error"), Rgb(0xFF, 0x5E, 0x6C)),
-            _ => (T("Hors ligne", "Offline"), Rgb(0x60, 0x5E, 0x6B)),
+            EngineState.Live => T("En direct", "Live"),
+            EngineState.Starting => T("Démarrage…", "Starting…"),
+            EngineState.Recovering => T("Reconnexion…", "Reconnecting…"),
+            EngineState.Error => T("Erreur", "Error"),
+            _ => T("Prêt à diffuser", "Ready to stream"),
         };
-        StatusText.Text = text;
-        StatusDot.Fill = new SolidColorBrush(dot);
-        StatusHalo.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, live ? "LiveGreen" : "DisabledText");
+        StatusDotHalo.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
 
         if (_engine.State == EngineState.Error && _engine.StatusMessage != null) ShowError(_engine.StatusMessage);
         else if (live) HideError();
 
-        if (!running)
+        var disp = _selectedDisplay ?? _displays.FirstOrDefault();
+        int dispIndex = disp?.Index ?? 1;
+        string gpuShort = !string.IsNullOrWhiteSpace(_engine.GpuName)
+            ? ShortenGpu(_engine.GpuName)
+            : (disp?.ShortAdapterName ?? "GPU");
+
+        LeftNodeIcon.Symbol = SymbolRegular.Games20;
+        LeftNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
+        LeftNodeTitle.Text = T("Ce PC", "This PC");
+        LeftNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+        LeftNodeSub.Text = string.IsNullOrEmpty(gpuShort)
+            ? Environment.MachineName
+            : $"{Environment.MachineName} · {gpuShort}";
+
+        RightNodeIcon.Symbol = SymbolRegular.Desktop20;
+        var peerIp = _engine.ConnectedPeerAddress;
+        var streamPeer = _link.FirstPeer(PcRole.Stream);
+        if (connected)
         {
-            StatsSubtitle.Text = T("Prêt à diffuser vers OBS", "Ready to stream to OBS");
-            ModeBadgeText.Text = $"{_s.DirectCodec} · {_s.DirectBitrateMbps}M";
-            ModeBadge.Background = (Brush)FindResource("SurfaceElevated");
-            ModeBadgeText.Foreground = (Brush)FindResource("MutedText");
-            MetricFps.Text = MetricRes.Text = MetricEncode.Text = MetricCpu.Text = "–";
-            FooterHint.Text = $"Direct GPU · {_s.DirectCodec} {_s.DirectBitrateMbps} Mbps · UDP {_s.DirectPort}";
+            string peerName = _link.PeerNameOf(peerIp) ?? streamPeer?.Machine ?? T("PC de stream", "Streaming PC");
+            RightNodeTitle.Text = peerName;
+            RightNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+            RightNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
+            RightNodeSub.Text = peerIp != null ? $"OBS · {peerIp}" : "OBS";
         }
         else
         {
-            int rx = _engine.Connections;
-            StatsSubtitle.Text = rx > 0
-                ? T($"Diffusé vers {rx} OBS · {_engine.EncoderName ?? "GPU"}", $"Streaming to {rx} OBS · {_engine.EncoderName ?? "GPU"}")
-                : T("En attente de la source OBS…", "Waiting for OBS source…");
-            ModeBadgeText.Text = rx > 0 ? $"{rx} OBS" : T("Veille", "Idle");
-            ModeBadge.Background = (Brush)FindResource(rx > 0 ? "LiveGreenSoft" : "SurfaceElevated");
-            ModeBadgeText.Foreground = (Brush)FindResource(rx > 0 ? "LiveGreen" : "MutedText");
-            FooterHint.Text = $"{_engine.EncoderName ?? "Direct GPU"} · UDP {_s.DirectPort}";
+            RightNodeTitle.Text = streamPeer?.Machine ?? T("PC de stream", "Streaming PC");
+            RightNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
+            RightNodeIcon.SetResourceReference(Control.ForegroundProperty, "FaintText");
+            RightNodeSub.Text = T("En attente d’OBS…", "Waiting for OBS…");
+        }
+
+        // Ligne centrale + animation + pastille latence
+        LinkLineSolid.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        LinkLineDashed.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePulseAnimation(live);
+
+        if (!running)
+        {
+            StatsSubtitle.Text = T("Lance OBS sur le PC de stream, puis passe en direct",
+                                   "Open OBS on the streaming PC, then go live");
+            LinkLatencyText.Text = T("hors ligne", "offline");
+            LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
+            LinkDetailsText.Text = $"{CodecLabel(_s.DirectCodec)} · {_s.DirectBitrateMbps} {T("Mb/s", "Mbps")} · Direct GPU · UDP {_s.DirectPort}";
+        }
+        else
+        {
+            int outW = _engine.OutputWidth > 0 ? _engine.OutputWidth : EstimateOutputWidth(disp, _s.TargetHeight);
+            int outH = _engine.OutputHeight > 0 ? _engine.OutputHeight : (_s.TargetHeight > 0 ? _s.TargetHeight : (disp?.Height ?? 1080));
+            double fpsShown = connected && _lastFps > 1 ? _lastFps : _s.Fps;
+            StatsSubtitle.Text = T($"{outW} × {outH} à {fpsShown:0} i/s, depuis l’écran {dispIndex}",
+                                   $"{outW} × {outH} at {fpsShown:0} fps, from display {dispIndex}");
+
+            if (_engine.AvgEncodeMs > 0)
+            {
+                LinkLatencyText.Text = $"{_engine.AvgEncodeMs:0.0} ms";
+                LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+            }
+            else
+            {
+                LinkLatencyText.Text = connected ? T("en direct", "live") : T("en veille", "idle");
+                LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, connected ? "ChalkText" : "FaintText");
+            }
+
+            string encLabel = ShortenEncoder(_engine.EncoderName);
+            string encPart = _engine.AvgEncodeMs > 0
+                ? T($"Encodage {encLabel} {_engine.AvgEncodeMs:0.0} ms", $"{encLabel} encode {_engine.AvgEncodeMs:0.0} ms")
+                : T($"Encodage {encLabel}", $"{encLabel} encode");
+            long dropped = _engine.FramesLate;
+            string dropPart = dropped == 1
+                ? T("1 image perdue", "1 dropped frame")
+                : T($"{dropped} images perdues", $"{dropped} dropped frames");
+            if (dropped == 0) dropPart = T("0 image perdue", "0 dropped frames");
+
+            LinkDetailsText.Text = $"{CodecLabel(_engine.ActiveCodec)} · {_s.DirectBitrateMbps} {T("Mb/s", "Mbps")} · {encPart} · CPU {_lastCpuPct:0.0} % · {dropPart}";
         }
     }
 
     private void UpdateStreamPcState()
     {
         bool sharing = _link.IsSharing;
-        bool connected = _link.ShareConnected;
-        StatusText.Text = !sharing ? T("En pause", "Paused") : connected ? T("Connecté", "Connected") : T("En attente", "Waiting");
-        StatusDot.Fill = new SolidColorBrush(!sharing ? Rgb(0x60, 0x5E, 0x6B)
-            : connected ? Rgb(0x3D, 0xDC, 0x84) : Rgb(0xFF, 0xB0, 0x40));
-        StatusHalo.Visibility = sharing && connected ? Visibility.Visible : Visibility.Collapsed;
+        var gamePeer = _link.FirstPeer(PcRole.Game);
+        bool connected = _link.ShareConnected || (gamePeer?.StreamActive == true);
+        bool activeLink = sharing && connected;
 
-        StatsSubtitle.Text = _link.ShareStatus;
-        ModeBadgeText.Text = connected ? T("Actif", "Active") : T("Audio LAN", "LAN Audio");
-        ModeBadge.Background = (Brush)FindResource(connected ? "LiveGreenSoft" : "SurfaceElevated");
-        ModeBadgeText.Foreground = (Brush)FindResource(connected ? "LiveGreen" : "MutedText");
-        FooterHint.Text = T("Dans OBS : Sources → + → FenixLink (Direct GPU)", "In OBS: Sources → + → FenixLink (Direct GPU)");
+        StatusText.Text = !sharing ? T("Son en pause", "Audio paused")
+            : connected ? T("Connecté", "Connected")
+            : T("En attente", "Waiting");
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, activeLink ? "LiveGreen" : "DisabledText");
+        StatusDotHalo.Visibility = activeLink ? Visibility.Visible : Visibility.Collapsed;
 
-        MicLinkStatusText.Text = _link.MicReceiveStatus;
-        VbCableBar.Visibility = _link.VbCableMissing ? Visibility.Visible : Visibility.Collapsed;
+        StatsSubtitle.Text = !sharing
+            ? T("La vidéo arrive toujours dans OBS ; le son n’est plus partagé",
+                "Video still arrives in OBS; audio sharing is paused")
+            : connected
+                ? T("La vidéo arrive dans OBS, le son circule dans les deux sens",
+                    "Video arrives in OBS, audio flows both ways")
+                : _link.ShareStatus;
 
-        StartLabel.Text = sharing ? T("Mettre en pause", "Pause") : T("Partager le son", "Share audio");
-        StartIcon.Symbol = sharing ? SymbolRegular.Pause20 : SymbolRegular.Play20;
-        StartButton.Appearance = sharing ? ControlAppearance.Secondary : ControlAppearance.Primary;
-        StartButton.Foreground = (Brush)FindResource(sharing ? "ChalkText" : "WindowBg");
+        StartLabel.Text = sharing ? T("Mettre le son en pause", "Pause audio") : T("Partager le son", "Share audio");
+        StartIcon.Symbol = sharing ? SymbolRegular.Pause16 : SymbolRegular.Play16;
+        StartButton.Style = (Style)FindResource(sharing ? "SecondaryActionButton" : "PrimaryActionButton");
+
+        // Carte lien inversée : PC de jeu distant → Ce PC · OBS · décodage GPU
+        LeftNodeIcon.Symbol = SymbolRegular.Games20;
+        if (gamePeer != null)
+        {
+            LeftNodeTitle.Text = gamePeer.Machine;
+            LeftNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+            LeftNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
+            LeftNodeSub.Text = T($"PC de jeu · {gamePeer.Address}", $"Gaming PC · {gamePeer.Address}");
+        }
+        else
+        {
+            LeftNodeTitle.Text = T("PC de jeu", "Gaming PC");
+            LeftNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
+            LeftNodeIcon.SetResourceReference(Control.ForegroundProperty, "FaintText");
+            LeftNodeSub.Text = T("En attente du PC de jeu…", "Waiting for gaming PC…");
+        }
+
+        RightNodeIcon.Symbol = SymbolRegular.Desktop20;
+        RightNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
+        RightNodeTitle.Text = T("Ce PC", "This PC");
+        RightNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+        RightNodeSub.Text = T("OBS · décodage GPU", "OBS · GPU decode");
+
+        LinkLineSolid.Visibility = activeLink ? Visibility.Visible : Visibility.Collapsed;
+        LinkLineDashed.Visibility = activeLink ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePulseAnimation(activeLink);
+
+        double micLat = _link.MicLatencyMs;
+        if (activeLink)
+        {
+            LinkLatencyText.Text = micLat > 0 ? $"{micLat:0.0} ms" : "~3 ms";
+            LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
+        }
+        else
+        {
+            LinkLatencyText.Text = !sharing ? T("en pause", "paused") : T("en attente", "waiting");
+            LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
+        }
+
+        LinkDetailsText.Text = activeLink
+            ? T($"Reçu depuis {gamePeer?.Machine ?? "PC de jeu"} · Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · Audio 5 ms",
+                $"Receiving from {gamePeer?.Machine ?? "Gaming PC"} · D3D11VA zero-copy decode · UDP {_s.DirectPort} · 5 ms audio")
+            : T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · En attente du flux vidéo dans OBS",
+                $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · Waiting for video stream in OBS");
+
+        // Composant VB-CABLE
+        bool vbInstalled = !_link.VbCableMissing && AudioDevices.FindVbCable() != null;
+        VbBadgeInstalled.Visibility = vbInstalled ? Visibility.Visible : Visibility.Collapsed;
+        VbBadgeMissing.Visibility = vbInstalled ? Visibility.Collapsed : Visibility.Visible;
+        VbCableInstallButton.Style = (Style)FindResource(vbInstalled ? "SecondaryActionButton" : "PrimaryActionButton");
+        VbCableInstallButton.Content = vbInstalled ? T("Réinstaller", "Reinstall") : T("Installer", "Install");
+        if (VbCableInstallButton.IsEnabled)
+        {
+            VbCableProgress.Text = vbInstalled
+                ? T("Installé · micro du joueur acheminé vers Discord.", "Installed · player mic routed to Discord.")
+                : T("Facultatif. Fait arriver le micro du joueur dans Discord.", "Optional. Routes the player mic into Discord.");
+        }
+
+        string micStatus = _link.MicReceiveStatus;
+        MicLinkStatusText.Text = string.IsNullOrWhiteSpace(micStatus)
+            ? T("Reçu sur CABLE Input · 5 ms", "Received on CABLE Input · 5 ms")
+            : micStatus;
+
+        bool wasLoading = _loading;
+        _loading = true;
+        ShareAudioSwitch.IsChecked = _s.ShareAudio;
+        _loading = wasLoading;
     }
 
     private void UpdateUiTimer()
@@ -487,13 +962,13 @@ public partial class MainWindow : FluentWindow
     {
         if (!IsVisible) return;
 
-        _sysLevel = Smooth(_sysLevel, _engine.IsRunning ? _engine.SystemPeak : 0);
-        _micLevel = Smooth(_micLevel, _engine.IsRunning ? _engine.MicPeak : 0);
+        _sysLevel = Smooth(_sysLevel, _engine.IsRunning && _s.SystemAudio ? _engine.SystemPeak : 0);
+        _micLevel = Smooth(_micLevel, _engine.IsRunning && _s.Microphone ? _engine.MicPeak : 0);
         SystemMeter.Width = SystemMeterTrack.ActualWidth * _sysLevel;
         MicMeter.Width = MicMeterTrack.ActualWidth * _micLevel;
-        _returnLevel = Smooth(_returnLevel, _link.ReturnPeak);
-        _shareLevel = Smooth(_shareLevel, _link.SharePeak);
-        _micLinkLevel = Smooth(_micLinkLevel, _link.MicLinkPeak);
+        _returnLevel = Smooth(_returnLevel, _s.ReturnAudio ? _link.ReturnPeak : 0);
+        _shareLevel = Smooth(_shareLevel, _s.ShareAudio ? _link.SharePeak : 0);
+        _micLinkLevel = Smooth(_micLinkLevel, _s.ReceiveMic ? _link.MicLinkPeak : 0);
         ReturnMeter.Width = ReturnMeterTrack.ActualWidth * _returnLevel;
         ShareMeter.Width = ShareMeterTrack.ActualWidth * _shareLevel;
         MicLinkMeter.Width = MicLinkMeterTrack.ActualWidth * _micLinkLevel;
@@ -509,38 +984,63 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        ReturnStatusText.Text = _link.ReturnStatus ?? "";
+        string retStatus = _link.ReturnStatus ?? "";
+        ReturnStatusText.Text = retStatus;
+        ReturnStatusText.Visibility = string.IsNullOrWhiteSpace(retStatus) ? Visibility.Collapsed : Visibility.Visible;
 
         _process.Refresh();
         var cpu = _process.TotalProcessorTime;
-        double cpuPct = (cpu - _lastCpu).TotalSeconds / dt / Environment.ProcessorCount * 100;
+        _lastCpuPct = Math.Max(0, (cpu - _lastCpu).TotalSeconds / dt / Environment.ProcessorCount * 100);
         _lastCpu = cpu;
 
         if (!_engine.IsRunning) return;
 
         long frames = _engine.FramesSent;
-        double fps = (frames - _lastFrames) / dt;
+        _lastFps = (frames - _lastFrames) / dt;
         _lastFrames = frames;
 
-        MetricFps.Text = _engine.State == EngineState.Live ? fps.ToString("0") : "0";
-        MetricRes.Text = _engine.OutputHeight > 0 ? $"{_engine.OutputHeight}p" : "–";
-        MetricEncode.Text = _engine.AvgEncodeMs > 0 ? $"{_engine.AvgEncodeMs:0.0}ms" : "–";
-        MetricCpu.Text = $"{cpuPct:0.0}%";
-
-        int rx = _engine.Connections;
-        StatsSubtitle.Text = rx > 0
-            ? T($"Diffusé vers {rx} OBS · {_engine.EncoderName ?? "GPU"}", $"Streaming to {rx} OBS · {_engine.EncoderName ?? "GPU"}")
-            : T("En attente de la source OBS…", "Waiting for OBS source…");
-        ModeBadgeText.Text = rx > 0 ? $"{rx} OBS" : T("Veille", "Idle");
-        ModeBadge.Background = (Brush)FindResource(rx > 0 ? "LiveGreenSoft" : "SurfaceElevated");
-        ModeBadgeText.Foreground = (Brush)FindResource(rx > 0 ? "LiveGreen" : "MutedText");
+        UpdateUiState();
 
         var audioErr = _engine.AudioError;
         if (audioErr != null && !ErrorBar.IsOpen) ShowError(audioErr);
     }
 
-    private static string Pct(double v) => $"{v * 100:0}%";
-    private static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
+    private static string VolumeLabel(double v, bool enabled) =>
+        enabled ? T($"{v * 100:0} %", $"{v * 100:0}%") : T("Coupé", "Muted");
+
+    private static string CodecLabel(DirectVideoCodec c) => c switch
+    {
+        DirectVideoCodec.Hevc => "HEVC",
+        DirectVideoCodec.Av1 => "AV1",
+        _ => "H.264",
+    };
+
+    private static string ShortenGpu(string name)
+    {
+        var n = name.Trim();
+        foreach (var prefix in new[] { "NVIDIA GeForce ", "NVIDIA ", "AMD Radeon(TM) ", "AMD Radeon ", "Intel(R) " })
+        {
+            if (n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return n[prefix.Length..].Trim();
+        }
+        return n;
+    }
+
+    private static string ShortenEncoder(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "GPU";
+        if (name.Contains("NVENC", StringComparison.OrdinalIgnoreCase)) return "NVENC";
+        if (name.Contains("AMF", StringComparison.OrdinalIgnoreCase) || name.Contains("AMD", StringComparison.OrdinalIgnoreCase)) return "AMF";
+        if (name.Contains("QSV", StringComparison.OrdinalIgnoreCase) || name.Contains("Intel", StringComparison.OrdinalIgnoreCase)) return "QSV";
+        return name;
+    }
+
+    private static int EstimateOutputWidth(DisplayInfo? d, int targetHeight)
+    {
+        if (d == null || d.Height <= 0) return targetHeight == 0 ? 1920 : (int)Math.Round(targetHeight * 16.0 / 9.0);
+        if (targetHeight <= 0 || targetHeight >= d.Height) return d.Width;
+        return (int)Math.Round((double)d.Width * targetHeight / d.Height / 2.0) * 2;
+    }
 
     private static float Smooth(float current, float peak)
     {
@@ -553,10 +1053,9 @@ public partial class MainWindow : FluentWindow
     private void Video_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading) return;
-        if (DisplayCombo.SelectedItem is DisplayInfo d) _s.DisplayDeviceName = d.DeviceName;
         if (ResolutionCombo.SelectedItem is Choice r) _s.TargetHeight = r.Value;
-        if (FpsCombo.SelectedItem is Choice f) _s.Fps = f.Value;
         _s.Save();
+        UpdateUiState();
     }
 
     private void Direct_Changed(object sender, SelectionChangedEventArgs e)
@@ -574,8 +1073,20 @@ public partial class MainWindow : FluentWindow
         _s.SystemAudio = SystemAudioSwitch.IsChecked == true;
         _s.Microphone = MicSwitch.IsChecked == true;
         _s.Save();
-        UpdateAudioRowOpacities();
+        UpdateAudioTrackVisuals();
+        UpdateVolumeTexts();
         ApplyAudioLive();
+    }
+
+    private void ShareAudio_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _s.ShareAudio = ShareAudioSwitch.IsChecked == true;
+        _s.Save();
+        UpdateAudioTrackVisuals();
+        UpdateVolumeTexts();
+        ApplyLink();
+        UpdateStreamPcState();
     }
 
     private void AudioDevice_Changed(object sender, SelectionChangedEventArgs e)
@@ -584,6 +1095,7 @@ public partial class MainWindow : FluentWindow
         if (SystemDeviceCombo.SelectedItem is AudioDeviceInfo sd) _s.SystemAudioDeviceId = sd.Id;
         if (MicDeviceCombo.SelectedItem is AudioDeviceInfo md) _s.MicrophoneDeviceId = md.Id;
         _s.Save();
+        UpdateMicSubtitle();
         ApplyAudioLive();
     }
 
@@ -619,11 +1131,11 @@ public partial class MainWindow : FluentWindow
 
     private void UpdateVolumeTexts()
     {
-        SystemVolumeText.Text = Pct(SystemVolume.Value);
-        MicVolumeText.Text = Pct(MicVolume.Value);
-        if (ReturnVolumeText != null) ReturnVolumeText.Text = Pct(ReturnVolume.Value);
-        if (ShareVolumeText != null) ShareVolumeText.Text = Pct(ShareVolume.Value);
-        if (MicLinkVolumeText != null) MicLinkVolumeText.Text = Pct(MicLinkVolume.Value);
+        if (SystemVolumeText != null) SystemVolumeText.Text = VolumeLabel(SystemVolume.Value, _s.SystemAudio);
+        if (MicVolumeText != null) MicVolumeText.Text = VolumeLabel(MicVolume.Value, _s.Microphone);
+        if (ReturnVolumeText != null) ReturnVolumeText.Text = VolumeLabel(ReturnVolume.Value, _s.ReturnAudio);
+        if (ShareVolumeText != null) ShareVolumeText.Text = VolumeLabel(ShareVolume.Value, _s.ShareAudio);
+        if (MicLinkVolumeText != null) MicLinkVolumeText.Text = VolumeLabel(MicLinkVolume.Value, _s.ReceiveMic);
     }
 
     private void Return_Toggled(object sender, RoutedEventArgs e)
@@ -631,7 +1143,8 @@ public partial class MainWindow : FluentWindow
         if (_loading) return;
         _s.ReturnAudio = ReturnSwitch.IsChecked == true;
         _s.Save();
-        UpdateAudioRowOpacities();
+        UpdateAudioTrackVisuals();
+        UpdateVolumeTexts();
         ApplyLink();
     }
 
@@ -648,7 +1161,8 @@ public partial class MainWindow : FluentWindow
         if (_loading) return;
         _s.ReceiveMic = MicLinkSwitch.IsChecked == true;
         _s.Save();
-        UpdateAudioRowOpacities();
+        UpdateAudioTrackVisuals();
+        UpdateVolumeTexts();
         ApplyLink();
         UpdateStreamPcState();
     }
@@ -669,7 +1183,7 @@ public partial class MainWindow : FluentWindow
         try
         {
             var result = await VbCableInstaller.InstallAsync(progress);
-            await System.Threading.Tasks.Task.Run(() => _link.RecheckMicOutput());
+            await Task.Run(() => _link.RecheckMicOutput());
             VbCableProgress.Text = result switch
             {
                 VbCableInstaller.Result.Installed => T("Installé. Dans Discord : micro « CABLE Output ».", "Installed. In Discord: mic “CABLE Output”."),
@@ -688,11 +1202,12 @@ public partial class MainWindow : FluentWindow
         catch (Exception ex) { ShowError(ex.Message); }
         _s.AutoStartStream = AutoStreamSwitch.IsChecked == true;
         _s.Save();
+        UpdateStartupStateLabels();
     }
 
     private void Identify_Click(object sender, RoutedEventArgs e)
     {
-        if (DisplayCombo.SelectedItem is DisplayInfo d) IdentifyOverlay.Flash(d);
+        foreach (var d in _displays) IdentifyOverlay.Flash(d);
     }
 
     private void RefreshDisplays_Click(object sender, RoutedEventArgs e)
@@ -701,6 +1216,7 @@ public partial class MainWindow : FluentWindow
         LoadDisplays();
         LoadAudioDevices();
         _loading = false;
+        UpdateUiState();
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
@@ -728,6 +1244,7 @@ public partial class MainWindow : FluentWindow
     public void PrepareExit()
     {
         _exiting = true;
+        StopPulseStoryboard();
         _uiTimer.Stop();
         _updateTimer.Stop();
         if (!_closed) Close();
@@ -748,6 +1265,7 @@ public partial class MainWindow : FluentWindow
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        StopPulseStoryboard();
         base.OnClosed(e);
     }
 }

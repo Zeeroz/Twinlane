@@ -16,10 +16,31 @@ public sealed record DisplayInfo(
     int Top,
     int Width,
     int Height,
-    bool IsPrimary)
+    bool IsPrimary,
+    int RefreshHz = 60)
 {
     public string Label =>
         $"{Index} · {FriendlyName} · {Width}×{Height}{(IsPrimary ? T(" · principal", " · primary") : "")}";
+
+    public string Spec =>
+        RefreshHz > 0 ? $"{Width} × {Height} · {RefreshHz} Hz" : $"{Width} × {Height}";
+
+    public string ShortAdapterName
+    {
+        get
+        {
+            var n = AdapterName?.Trim() ?? "";
+            foreach (var prefix in new[] { "NVIDIA GeForce ", "NVIDIA ", "AMD Radeon(TM) ", "AMD Radeon ", "Intel(R) " })
+            {
+                if (n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    n = n[prefix.Length..].Trim();
+                    break;
+                }
+            }
+            return n;
+        }
+    }
 
     public override string ToString() => Label;
 }
@@ -29,9 +50,9 @@ public static class DisplayEnumerator
     public static List<DisplayInfo> Enumerate()
     {
         var result = new List<DisplayInfo>();
-        Dictionary<string, string> friendly;
+        Dictionary<string, (string Name, int RefreshHz)> friendly;
         try { friendly = MonitorNames.Get(); }
-        catch { friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+        catch { friendly = new Dictionary<string, (string Name, int RefreshHz)>(StringComparer.OrdinalIgnoreCase); }
 
         using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         var index = 1;
@@ -49,9 +70,11 @@ public static class DisplayEnumerator
                         var d = output!.Description;
                         if (!d.AttachedToDesktop) continue;
                         var r = d.DesktopCoordinates;
-                        var name = friendly.TryGetValue(d.DeviceName, out var fn) && !string.IsNullOrWhiteSpace(fn)
-                            ? fn
-                            : "Moniteur";
+                        bool hasMeta = friendly.TryGetValue(d.DeviceName, out var meta);
+                        var name = hasMeta && !string.IsNullOrWhiteSpace(meta.Name)
+                            ? meta.Name
+                            : T("Moniteur", "Monitor");
+                        int hz = hasMeta && meta.RefreshHz > 0 ? meta.RefreshHz : 60;
                         result.Add(new DisplayInfo(
                             d.DeviceName,
                             name,
@@ -61,7 +84,8 @@ public static class DisplayEnumerator
                             r.Top,
                             r.Right - r.Left,
                             r.Bottom - r.Top,
-                            r.Left == 0 && r.Top == 0));
+                            r.Left == 0 && r.Top == 0,
+                            hz));
                     }
                 }
             }
@@ -130,9 +154,9 @@ internal static class MonitorNames
     [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref SOURCE_DEVICE_NAME req);
     [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref TARGET_DEVICE_NAME req);
 
-    public static Dictionary<string, string> Get()
+    public static Dictionary<string, (string Name, int RefreshHz)> Get()
     {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (string Name, int RefreshHz)>(StringComparer.OrdinalIgnoreCase);
         if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out var np, out var nm) != 0) return map;
         var paths = new PATH_INFO[np];
         var modes = new MODE_INFO[nm];
@@ -167,7 +191,10 @@ internal static class MonitorNames
             var name = tgt.monitorFriendlyDeviceName;
             if (string.IsNullOrWhiteSpace(name))
                 name = tgt.outputTechnology == 0x80000000 ? T("Écran intégré", "Built-in display") : T("Moniteur", "Monitor");
-            map[src.viewGdiDeviceName] = name;
+            int hz = paths[i].targetInfo.refreshDen > 0
+                ? (int)Math.Round((double)paths[i].targetInfo.refreshNum / paths[i].targetInfo.refreshDen)
+                : 0;
+            map[src.viewGdiDeviceName] = (name, hz);
         }
         return map;
     }

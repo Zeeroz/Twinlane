@@ -77,6 +77,7 @@ public sealed class StreamEngine : IDisposable
     public int Connections => _transport == TransportMode.Direct
         ? (_directSender?.SubscriberCount ?? 0)
         : (_sender?.GetConnections() ?? 0);
+    public System.Net.IPAddress? ConnectedPeerAddress => _directSender?.FirstSubscriberAddress;
     public float SystemPeak => _audio?.SystemPeak ?? 0;
     public float MicPeak => _audio?.MicPeak ?? 0;
     public string? AudioError => _audio?.SystemError ?? _audio?.MicError;
