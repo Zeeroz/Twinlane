@@ -1,6 +1,6 @@
-﻿# Compile FenixLink en un seul .exe autonome (aucune installation de .NET requise), puis l'installateur.
-# Usage : powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.0] [-NoInstaller]
-# Produit dist\FenixLink.exe, dist\FenixLink-Setup.exe et dist\FenixLink-Setup.exe.sha256
+﻿# Compile Twinlane en un seul .exe autonome (aucune installation de .NET requise), puis l'installateur.
+# Usage : powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 2.1.0] [-NoInstaller]
+# Produit dist\Twinlane.exe, dist\Twinlane-Setup.exe et dist\Twinlane-Setup.exe.sha256
 # (les deux derniers sont à joindre à une release GitHub).
 param([string]$Version = "", [switch]$NoInstaller)
 $ErrorActionPreference = "Stop"
@@ -26,18 +26,21 @@ if (-not $dotnet) {
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_NOLOGO = "1"
 $dist = Join-Path $root "dist"
-$csproj = Join-Path $root "src\FenixLink\FenixLink.csproj"
-$pluginSrc = Join-Path $root "src\FenixLink.ObsPlugin"
-$pluginAssetDir = Join-Path $root "src\FenixLink\Assets\obs-plugin"
-$pluginDll = Join-Path $pluginAssetDir "fenixlink-obs.dll"
-$nvencSrc = Join-Path $root "src\FenixLink.Nvenc\nvenc_wrapper.cpp"
-$nvencAssetDir = Join-Path $root "src\FenixLink\Assets\native"
-$nvencDll = Join-Path $nvencAssetDir "fenixlink-nvenc.dll"
+$csproj = Join-Path $root "src\Twinlane\Twinlane.csproj"
+$pluginSrc = Join-Path $root "src\Twinlane.ObsPlugin"
+$pluginAssetDir = Join-Path $root "src\Twinlane\Assets\obs-plugin"
+$pluginDll = Join-Path $pluginAssetDir "twinlane-obs.dll"
+$nvencSrc = Join-Path $root "src\Twinlane.Nvenc\nvenc_wrapper.cpp"
+$nvencAssetDir = Join-Path $root "src\Twinlane\Assets\native"
+$nvencDll = Join-Path $nvencAssetDir "twinlane-nvenc.dll"
 
 # 1. Compile les bibliothèques natives C++ (plugin OBS Zero-Copy + encodeur NVENC direct) si Zig est disponible.
 $zig = (Get-Command zig -ErrorAction SilentlyContinue).Source
 if (-not $zig) {
-    $zig = Get-ChildItem (Join-Path $env:LOCALAPPDATA "FenixLinkTools") -Filter "zig.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+    foreach ($toolsDir in @("TwinlaneTools", "FenixLinkTools")) {
+        $zig = Get-ChildItem (Join-Path $env:LOCALAPPDATA $toolsDir) -Filter "zig.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+        if ($zig) { break }
+    }
 }
 if ($zig -and (Test-Path $pluginSrc)) {
     Write-Host "Compilation du plugin OBS natif (C++20 D3D11VA Zero-Copy)..."
@@ -45,24 +48,24 @@ if ($zig -and (Test-Path $pluginSrc)) {
     & $zig c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -shared `
         -DSIO_UDP_CONNRESET=0x9800000C `
         (Join-Path $pluginSrc "mf_d3d11_decoder.cpp") `
-        (Join-Path $pluginSrc "fenixlink_source.cpp") `
+        (Join-Path $pluginSrc "twinlane_source.cpp") `
         -ld3d11 -ldxgi -lmfplat -lmfuuid -lole32 -lws2_32 `
         -o $pluginDll
     if ($LASTEXITCODE -ne 0) { throw "La compilation du plugin OBS a échoué." }
     Write-Host "OK -> $pluginDll ($([Math]::Round((Get-Item $pluginDll).Length / 1KB)) Ko)"
 } elseif (-not (Test-Path $pluginDll)) {
-    Write-Warning "Compilateur Zig introuvable et fenixlink-obs.dll absent : le plugin OBS ne sera pas inclus."
+    Write-Warning "Compilateur Zig introuvable et twinlane-obs.dll absent : le plugin OBS ne sera pas inclus."
 }
 if ($zig -and (Test-Path $nvencSrc)) {
     Write-Host "Compilation de l'encodeur NVENC direct (C++20 nvEncodeAPI)..."
     New-Item -ItemType Directory -Force -Path $nvencAssetDir | Out-Null
     & $zig c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -shared `
         $nvencSrc -o $nvencDll
-    if ($LASTEXITCODE -ne 0) { throw "La compilation de fenixlink-nvenc.dll a échoué." }
+    if ($LASTEXITCODE -ne 0) { throw "La compilation de twinlane-nvenc.dll a échoué." }
     Write-Host "OK -> $nvencDll ($([Math]::Round((Get-Item $nvencDll).Length / 1KB)) Ko)"
 }
 
-# Version : paramètre (ex. étiquette git v1.2.0), sinon celle du .csproj.
+# Version : paramètre (ex. étiquette git v2.1.0), sinon celle du .csproj.
 $Version = $Version.TrimStart('v')
 if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1 }
 
@@ -76,13 +79,13 @@ if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGro
     -o $dist
 if ($LASTEXITCODE -ne 0) { throw "La compilation a échoué." }
 
-Get-ChildItem $dist -Exclude "FenixLink.exe" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $dist -Exclude "Twinlane.exe" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 if (Test-Path $pluginDll) {
     $distPluginDir = Join-Path $dist "obs-plugin"
     New-Item -ItemType Directory -Force -Path $distPluginDir | Out-Null
-    Copy-Item $pluginDll (Join-Path $distPluginDir "fenixlink-obs.dll") -Force
+    Copy-Item $pluginDll (Join-Path $distPluginDir "twinlane-obs.dll") -Force
 }
-$exe = Join-Path $dist "FenixLink.exe"
+$exe = Join-Path $dist "Twinlane.exe"
 Write-Host ""
 Write-Host "OK -> $exe ($Version)"
 if ($NoInstaller) { return }
@@ -96,13 +99,13 @@ $iscc = @(
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 introuvable (winget install JRSoftware.InnoSetup), ou relancer avec -NoInstaller." }
 
-& $iscc /Qp "/DAppVersion=$Version" (Join-Path $root "installer\FenixLink.iss")
+& $iscc /Qp "/DAppVersion=$Version" (Join-Path $root "installer\Twinlane.iss")
 if ($LASTEXITCODE -ne 0) { throw "La création de l'installateur a échoué." }
 
 # Empreinte vérifiée par la mise à jour automatique avant de lancer l'installateur.
-$setup = Join-Path $dist "FenixLink-Setup.exe"
+$setup = Join-Path $dist "Twinlane-Setup.exe"
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$setup.sha256" -Value "$hash  FenixLink-Setup.exe" -Encoding ascii -NoNewline
+Set-Content -Path "$setup.sha256" -Value "$hash  Twinlane-Setup.exe" -Encoding ascii -NoNewline
 
 Write-Host ""
 Write-Host "OK -> $setup"

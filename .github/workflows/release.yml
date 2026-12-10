@@ -1,7 +1,7 @@
 # Publie une release quand on pousse une étiquette de version :
-#   git tag -a v2.0.0 -m "FenixLink 2.0.0"
-#   git push origin v2.0.0
-# La release contient FenixLink-Setup.exe, FenixLink-Setup.exe.sha256 et fenixlink-obs.dll.
+#   git tag -a v2.1.0 -m "Twinlane 2.1.0"
+#   git push origin v2.1.0
+# La release contient Twinlane-Setup.exe, Twinlane-Setup.exe.sha256 et twinlane-obs.dll.
 name: Release
 
 on:
@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Compiler FenixLink, les DLL natives et l'installateur
+      - name: Compiler Twinlane, les DLL natives et l'installateur
         shell: pwsh
         run: ./build.ps1 -Version "${{ github.ref_name }}"
 
@@ -38,7 +38,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/FenixLink-Setup.exe
-            dist/FenixLink-Setup.exe.sha256
-            dist/obs-plugin/fenixlink-obs.dll
+            dist/Twinlane-Setup.exe
+            dist/Twinlane-Setup.exe.sha256
+            dist/obs-plugin/twinlane-obs.dll
           generate_release_notes: true

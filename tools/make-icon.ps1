@@ -1,10 +1,10 @@
-﻿# Génère le logo FenixLink (.png + .ico multi-tailles).
+﻿# Génère le logo Twinlane (.png + .ico multi-tailles).
 # Usage : powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
 #
 # DA « Relais » : deux écrans qui se chevauchent (PC de jeu devant, PC de stream derrière),
 # la zone partagée en orange. Deux couleurs à plat. Grille de 256 unités, rendu à 1024 px puis réduit.
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\src\FenixLink\Assets"),
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\src\Twinlane\Assets"),
     [switch]$PreviewOnly
 )
 
@@ -103,7 +103,7 @@ $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $entries = @()
 foreach ($s in $sizes) {
     $b = Resize ($(if ($s -le 48) { $small } else { $large })) $s
-    if ($s -eq 256) { $b.Save((Join-Path $OutDir "fenixlink.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
+    if ($s -eq 256) { $b.Save((Join-Path $OutDir "twinlane.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
     if ($s -le 64) {
         $entries += , (To-IcoDib $b)
     } else {
@@ -115,7 +115,7 @@ foreach ($s in $sizes) {
 }
 $small.Dispose(); $large.Dispose()
 
-$fs = [System.IO.File]::Create((Join-Path $OutDir "fenixlink.ico"))
+$fs = [System.IO.File]::Create((Join-Path $OutDir "twinlane.ico"))
 $w = New-Object System.IO.BinaryWriter $fs
 $w.Write([UInt16]0); $w.Write([UInt16]1); $w.Write([UInt16]$sizes.Count)
 $offset = 6 + 16 * $sizes.Count

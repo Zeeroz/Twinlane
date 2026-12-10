@@ -1,0 +1,357 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using Twinlane.Core;
+using Twinlane.Ndi;
+using Twinlane.Util;
+using Microsoft.Win32;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+
+namespace Twinlane;
+
+public partial class App : Application
+{
+    private const string MutexName = "Twinlane.SingleInstance.v1";
+    private const string ShowEventName = "Twinlane.ShowWindow.v1";
+    private const string AppUserModelId = "Twinlane.Desktop.v1";
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    private static void RegisterNotificationIdentity()
+    {
+        try
+        {
+            SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
+            Directory.CreateDirectory(AppSettings.Folder);
+            string iconPath = Path.Combine(AppSettings.Folder, "twinlane-v1.png");
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/twinlane.png"));
+            if (res?.Stream != null)
+            {
+                using var s = res.Stream;
+                using var fs = File.Create(iconPath);
+                s.CopyTo(fs);
+            }
+            using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\AppUserModelId\{AppUserModelId}");
+            key.SetValue("DisplayName", "Twinlane", RegistryValueKind.String);
+            key.SetValue("IconUri", iconPath, RegistryValueKind.String);
+            key.SetValue("IconBackgroundColor", "FF202020", RegistryValueKind.String);
+        }
+        catch { /* non bloquant */ }
+    }
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showEvent;
+    private TrayIcon? _tray;
+    private MainWindow? _window;
+    private ApplicationTheme _currentTheme = ApplicationTheme.Dark;
+    private bool _applyingTheme;
+
+    public static AppSettings Settings { get; private set; } = new();
+    public static StreamEngine Engine { get; } = new();
+    public static LinkService Link { get; private set; } = null!;
+    public ApplicationTheme CurrentTheme => _currentTheme;
+
+    public static ApplicationTheme DetectWindowsTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("AppsUseLightTheme") is int v && v == 1)
+                return ApplicationTheme.Light;
+        }
+        catch { /* défaut sombre */ }
+        return ApplicationTheme.Dark;
+    }
+
+    public void ApplyTheme(ApplicationTheme theme)
+    {
+        if (_applyingTheme) return;
+        _applyingTheme = true;
+        try
+        {
+            _currentTheme = theme;
+            ApplicationThemeManager.Apply(theme, WindowBackdropType.Mica, updateAccent: false);
+            ApplyCustomPalette(theme);
+        }
+        finally
+        {
+            _applyingTheme = false;
+        }
+    }
+
+    public void ApplyCustomPalette(ApplicationTheme theme)
+    {
+        _currentTheme = theme;
+        bool light = theme == ApplicationTheme.Light;
+        var accent = light ? Color.FromRgb(0xC9, 0x3D, 0x0C) : Color.FromRgb(0xFF, 0x6A, 0x3D);
+        var hover = light ? Color.FromRgb(0xB5, 0x35, 0x0A) : Color.FromRgb(0xFF, 0x7C, 0x54);
+        var pressed = light ? Color.FromRgb(0x9E, 0x2D, 0x08) : Color.FromRgb(0xE8, 0x5B, 0x30);
+        ApplicationAccentColorManager.Apply(accent, accent, hover, pressed);
+
+        var targetUri = new Uri(light ? "Themes/Light.xaml" : "Themes/Dark.xaml", UriKind.Relative);
+        var merged = Resources.MergedDictionaries;
+        for (int i = merged.Count - 1; i >= 0; i--)
+        {
+            var src = merged[i].Source?.OriginalString;
+            if (src != null && (src.EndsWith("Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase)
+                             || src.EndsWith("Themes/Light.xaml", StringComparison.OrdinalIgnoreCase)))
+            {
+                merged.RemoveAt(i);
+            }
+        }
+        merged.Add(new ResourceDictionary { Source = targetUri });
+        _window?.OnThemeApplied();
+    }
+
+    private void OnSystemPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General) return;
+        var theme = DetectWindowsTheme();
+        if (theme != _currentTheme)
+            Dispatcher.BeginInvoke(() => ApplyTheme(theme));
+    }
+
+    private void OnWpfUiThemeChanged(ApplicationTheme theme, Color _)
+    {
+        if (_applyingTheme) return;
+        Dispatcher.BeginInvoke(() => ApplyCustomPalette(theme));
+    }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        if (e.Args.Length >= 2 && e.Args[0] == "--selftest")
+        {
+            Shutdown(SelfTest.Run(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--ndiperf")
+        {
+            Shutdown(SelfTest.RunNdiPerf(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 4 && e.Args[0] == "--ndirecv")
+        {
+            Shutdown(SelfTest.RunNdiReceiver(e.Args[1], int.Parse(e.Args[2]), e.Args[3]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--linktest")
+        {
+            Shutdown(SelfTest.RunLink(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--directtest")
+        {
+            Shutdown(SelfTest.RunDirectTest(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 2 && e.Args[0] == "--uipreview")
+        {
+            RenderUiPreviews(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+
+        bool updated = e.Args.Contains("--updated");
+        bool restarted = e.Args.Contains("--restart");
+        _mutex = new Mutex(true, MutexName, out var isFirst);
+        if (!isFirst && (updated || restarted))
+        {
+            try { isFirst = _mutex.WaitOne(5000); } catch (AbandonedMutexException) { isFirst = true; }
+        }
+        if (!isFirst)
+        {
+            try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { /* ignoré */ }
+            Shutdown();
+            return;
+        }
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        var listener = new Thread(() =>
+        {
+            while (_showEvent.WaitOne())
+                Dispatcher.BeginInvoke(ShowMainWindow);
+        }) { IsBackground = true, Name = "Twinlane instance" };
+        listener.Start();
+
+        Thread.CurrentThread.Name ??= "interface";
+        AppSettings.MigrateLegacyIfNeeded();
+        Autostart.MigrateLegacyIfNeeded();
+        Log.Start();
+        Log.Info($"Twinlane {Updater.CurrentVersion} démarré ({string.Join(' ', e.Args)}) ; Windows {Environment.OSVersion.Version} ; " +
+                 $"{Environment.ProcessorCount} threads ; .NET {Environment.Version}");
+        Updater.CleanupOldVersion();
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log.Error("Erreur non gérée (interface)", args.Exception);
+            System.Windows.MessageBox.Show(args.Exception.Message, Loc.T("Twinlane — erreur inattendue", "Twinlane — unexpected error"),
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            Log.Error("Erreur fatale", args.ExceptionObject as Exception);
+            Log.Flush();
+        };
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error("Erreur dans une tâche", args.Exception);
+            args.SetObserved();
+        };
+
+        ApplicationThemeManager.Changed += OnWpfUiThemeChanged;
+        SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+        ApplyTheme(DetectWindowsTheme());
+
+        Settings = AppSettings.Load();
+        Settings.Transport = TransportMode.Direct;
+        RegisterNotificationIdentity();
+        Loc.Init(Settings.Language);
+        StreamEngine.ApplyProcessPriority(Settings.Role == PcRole.Game);
+        Log.Info($"Réglages : rôle {Settings.Role}, {(Settings.TargetHeight == 0 ? "natif" : Settings.TargetHeight + "p")}{Settings.Fps}, " +
+                 $"codec {Settings.DirectCodec}, {Settings.DirectBitrateMbps} Mbps");
+        Link = new LinkService();
+        try { Link.Apply(Settings); } catch { /* l'interface affichera l'erreur */ }
+
+        _window = new MainWindow();
+        _tray = new TrayIcon(
+            ShowMainWindow,
+            ToggleStream,
+            role => Dispatcher.BeginInvoke(() => _window?.SetRole(role)),
+            OpenSettingsFromTray,
+            ExitApp);
+        Engine.StateChanged += (state, _) => Dispatcher.BeginInvoke(() => _tray?.SetLive(state == EngineState.Live, Settings.Role));
+
+        bool toTray = !updated && !restarted && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
+        if (updated) _window.ShowUpdatedNotice();
+        if (!toTray) _window.Show();
+
+        if (Settings.AutoStartStream && Settings.Role == PcRole.Game) _window.StartStream();
+        _tray.SetLive(Settings.Role == PcRole.Stream ? Link.IsSharing : Engine.State == EngineState.Live, Settings.Role);
+    }
+
+    private void RenderUiPreviews(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Settings = AppSettings.Load();
+        Loc.Init("fr");
+        Link = new LinkService();
+        var win = new MainWindow
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+            WindowBackdropType = WindowBackdropType.None,
+        };
+        win.Show();
+        win.ForceOpaquePreviewBackground(true);
+
+        void Snap(string file)
+        {
+            win.UpdateLayout();
+            Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+            var root = (FrameworkElement)win.Content;
+            int w = Math.Max(1, (int)Math.Round(root.ActualWidth * 2));
+            int h = Math.Max(1, (int)Math.Round(root.ActualHeight * 2));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 192, 192, PixelFormats.Pbgra32);
+            rtb.Render(root);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(outDir, file));
+            enc.Save(fs);
+        }
+
+        foreach (var theme in new[] { ApplicationTheme.Dark, ApplicationTheme.Light })
+        {
+            string tag = theme == ApplicationTheme.Dark ? "dark" : "light";
+            ApplyTheme(theme);
+            win.Width = 880;
+            win.Height = 580;
+
+            win.SetRole(PcRole.Game);
+            win.SetSettingsPage(false);
+            Snap($"ui_{tag}_game.png");
+
+            win.SetRole(PcRole.Stream);
+            win.SetSettingsPage(false);
+            Snap($"ui_{tag}_stream.png");
+
+            win.SetRole(PcRole.Game);
+            win.SetSettingsPage(true);
+            Snap($"ui_{tag}_settings.png");
+        }
+
+        ApplyTheme(ApplicationTheme.Dark);
+        win.Width = 720;
+        win.Height = 520;
+        win.SetRole(PcRole.Game);
+        win.SetSettingsPage(false);
+        Snap("ui_dark_game_min.png");
+
+        win.PrepareExit();
+        Link.Dispose();
+    }
+
+    public void ShowMainWindow()
+    {
+        if (_window == null) return;
+        _window.Show();
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+        _window.Topmost = true;
+        _window.Topmost = false;
+        _window.Focus();
+    }
+
+    private void OpenSettingsFromTray()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            ShowMainWindow();
+            _window?.SetSettingsPage(true);
+        });
+    }
+
+    private void ToggleStream() => _window?.ToggleMainAction();
+
+    public void NotifyHiddenToTray() => _tray?.NotifyHidden();
+
+    public void UpdateTray(bool active, PcRole role) => _tray?.SetLive(active, role);
+
+    /// <summary>Relance Twinlane (changement de langue).</summary>
+    public void Restart()
+    {
+        var exe = Environment.ProcessPath;
+        if (exe == null) return;
+        ExitApp();
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "--restart") { UseShellExecute = false });
+    }
+
+    public void ExitApp()
+    {
+        Log.Info("Fermeture de Twinlane");
+        ApplicationThemeManager.Changed -= OnWpfUiThemeChanged;
+        SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+        _window?.PrepareExit();
+        Engine.Stop();
+        Link.Dispose();
+        Settings.Save();
+        NdiLib.Shutdown();
+        _tray?.Dispose();
+        _tray = null;
+        _showEvent?.Dispose();
+        Log.Flush();
+        _mutex?.ReleaseMutex();
+        _mutex?.Dispose();
+        Shutdown();
+    }
+}

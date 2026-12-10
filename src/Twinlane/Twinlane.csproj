@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>Twinlane</AssemblyName>
+    <RootNamespace>Twinlane</RootNamespace>
+    <ApplicationIcon>Assets\twinlane.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.1.0</Version>
+    <Product>Twinlane</Product>
+    <Description>Diffuse l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3 ms), sans carte d'acquisition.</Description>
+    <Copyright>Twinlane — logiciel libre et gratuit</Copyright>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.6.2" />
+    <PackageReference Include="WPF-UI" Version="4.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\twinlane.png" />
+    <Resource Include="Assets\twinlane.ico" />
+    <EmbeddedResource Include="Assets\obs-plugin\twinlane-obs.dll" Condition="Exists('Assets\obs-plugin\twinlane-obs.dll')">
+      <LogicalName>Twinlane.Assets.obs-plugin.twinlane-obs.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Assets\native\twinlane-nvenc.dll" Condition="Exists('Assets\native\twinlane-nvenc.dll')">
+      <LogicalName>Twinlane.Assets.native.twinlane-nvenc.dll</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>
