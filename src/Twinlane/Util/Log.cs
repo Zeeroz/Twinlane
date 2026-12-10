@@ -20,6 +20,8 @@ internal static class Log
     private static readonly BlockingCollection<string> Queue = new(new ConcurrentQueue<string>(), 10_000);
     private static Thread? _writer;
     private static readonly ConcurrentDictionary<string, DateTime> LastSeen = new();
+    private static readonly string UserProfileDir =
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\', '/');
 
     public static string Folder { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Twinlane", "logs");
@@ -55,9 +57,15 @@ internal static class Log
         Warn(message);
     }
 
+    internal static string Sanitize(string text)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(UserProfileDir)) return text;
+        return text.Replace(UserProfileDir, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void Add(string level, string message)
     {
-        var line = $"{DateTime.Now:HH:mm:ss.fff} {level} [{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString()}] {message}";
+        var line = $"{DateTime.Now:HH:mm:ss.fff} {level} [{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString()}] {Sanitize(message)}";
         Queue.TryAdd(line); // file pleine : on perd la ligne plutôt que de bloquer
     }
 

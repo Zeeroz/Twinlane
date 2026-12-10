@@ -64,6 +64,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
     }
 
     private readonly bool _showCursor;
+    private readonly string _deviceName;
     private ID3D11Device _device = null!;
     private ID3D11DeviceContext _ctx = null!;
     private ID3D11VideoDevice _videoDev = null!;
@@ -109,6 +110,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
     public GpuDisplayCapturer(DisplayInfo display, int targetHeight, bool showCursor, bool lowGpuPriority = false)
     {
         _showCursor = showCursor;
+        _deviceName = display.DeviceName;
         try
         {
             Initialize(display, targetHeight);
@@ -197,8 +199,64 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
         OutputWidth = Math.Max(outW, 16);
         OutputHeight = Math.Max(outH, 16);
 
-        CreateResources();
+        CreateDeviceResources();
+        CreateInputAndProcessorResources();
         AcquireDesktop(250);
+    }
+
+    /// <summary>
+    /// Réacquiert la capture DXGI sur le même périphérique D3D11 (ex. bascule plein écran / 4:3 étiré en jeu)
+    /// sans recréer les textures NV12 de sortie ni l'encodeur GPU : la sortie reste à taille fixe pour OBS.
+    /// </summary>
+    public bool TryReacquireInPlace()
+    {
+        try
+        {
+            _dup?.Dispose();
+            _dup = null;
+            _hasDesktopImage = false;
+
+            using var dxgiDev = _device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDev.GetAdapter();
+            IDXGIOutput? found = null;
+            for (uint o = 0; adapter.EnumOutputs(o, out IDXGIOutput? output).Success; o++)
+            {
+                if (string.Equals(output!.Description.DeviceName, _deviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = output;
+                    break;
+                }
+                output.Dispose();
+            }
+            if (found == null) return false;
+
+            using (found)
+            using (var output1 = found.QueryInterface<IDXGIOutput1>())
+            {
+                _dup = output1.DuplicateOutput(_device);
+            }
+
+            var dd = _dup.Description;
+            int newW = (int)dd.ModeDescription.Width;
+            int newH = (int)dd.ModeDescription.Height;
+            if (newW <= 0 || newH <= 0) return false;
+
+            if (newW != SourceWidth || newH != SourceHeight)
+            {
+                int oldW = SourceWidth, oldH = SourceHeight;
+                SourceWidth = newW;
+                SourceHeight = newH;
+                CreateInputAndProcessorResources();
+                Util.Log.Info($"Résolution écran adaptée à la volée : {oldW}x{oldH} → {newW}x{newH} (sortie maintenue en {OutputWidth}x{OutputHeight})");
+            }
+
+            AcquireDesktop(150);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void LowerGpuPriority()
@@ -213,10 +271,54 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
         catch { /* ignoré */ }
     }
 
-    private void CreateResources()
+    private void CreateDeviceResources()
     {
         _videoDev = _device.QueryInterface<ID3D11VideoDevice>();
         _videoCtx = _ctx.QueryInterface<ID3D11VideoContext>();
+
+        var nv12Desc = new Texture2DDescription
+        {
+            Width = (uint)OutputWidth,
+            Height = (uint)OutputHeight,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.NV12,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+        };
+        for (int i = 0; i < PoolSize; i++)
+            _nv12Pool[i] = _device.CreateTexture2D(nv12Desc);
+
+        var vsCode = Compiler.Compile(BgraCursorShader, "VS", "cursor.hlsl", "vs_5_0");
+        var psCode = Compiler.Compile(BgraCursorShader, "PS", "cursor.hlsl", "ps_5_0");
+        _vs = _device.CreateVertexShader(vsCode.Span);
+        _ps = _device.CreatePixelShader(psCode.Span);
+        _sampler = _device.CreateSamplerState(SamplerDescription.PointClamp);
+        _cbuffer = _device.CreateBuffer(new BufferDescription(
+            (uint)((Marshal.SizeOf<CursorShaderParams>() + 15) & ~15), BindFlags.ConstantBuffer, ResourceUsage.Default));
+    }
+
+    private void DisposeInputAndProcessorResources()
+    {
+        for (int i = 0; i < PoolSize; i++)
+        {
+            _nv12OutViews[i]?.Dispose();
+            _nv12OutViews[i] = null!;
+        }
+        _compVpIn?.Dispose(); _compVpIn = null!;
+        _frameVpIn?.Dispose(); _frameVpIn = null!;
+        _vp?.Dispose(); _vp = null!;
+        _vpEnum?.Dispose(); _vpEnum = null!;
+        _compRtv?.Dispose(); _compRtv = null!;
+        _compTex?.Dispose(); _compTex = null!;
+        _frameSrv?.Dispose(); _frameSrv = null!;
+        _frameTex?.Dispose(); _frameTex = null!;
+    }
+
+    private void CreateInputAndProcessorResources()
+    {
+        DisposeInputAndProcessorResources();
 
         var bgraDesc = new Texture2DDescription
         {
@@ -275,35 +377,13 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET
         _frameVpIn = _videoDev.CreateVideoProcessorInputView(_frameTex, _vpEnum, inViewDesc);
         _compVpIn = _videoDev.CreateVideoProcessorInputView(_compTex, _vpEnum, inViewDesc);
 
-        var nv12Desc = new Texture2DDescription
-        {
-            Width = (uint)OutputWidth,
-            Height = (uint)OutputHeight,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = Format.NV12,
-            SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-        };
         var outViewDesc = new VideoProcessorOutputViewDescription
         {
             ViewDimension = VideoProcessorOutputViewDimension.Texture2D,
             Texture2D = new Texture2DVideoProcessorOutputView { MipSlice = 0 },
         };
         for (int i = 0; i < PoolSize; i++)
-        {
-            _nv12Pool[i] = _device.CreateTexture2D(nv12Desc);
             _nv12OutViews[i] = _videoDev.CreateVideoProcessorOutputView(_nv12Pool[i], _vpEnum, outViewDesc);
-        }
-
-        var vsCode = Compiler.Compile(BgraCursorShader, "VS", "cursor.hlsl", "vs_5_0");
-        var psCode = Compiler.Compile(BgraCursorShader, "PS", "cursor.hlsl", "ps_5_0");
-        _vs = _device.CreateVertexShader(vsCode.Span);
-        _ps = _device.CreatePixelShader(psCode.Span);
-        _sampler = _device.CreateSamplerState(SamplerDescription.PointClamp);
-        _cbuffer = _device.CreateBuffer(new BufferDescription(
-            (uint)((Marshal.SizeOf<CursorShaderParams>() + 15) & ~15), BindFlags.ConstantBuffer, ResourceUsage.Default));
     }
 
     private bool AcquireDesktop(uint timeoutMs)

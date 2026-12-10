@@ -10,6 +10,12 @@
   - Sélecteur d’écrans sous forme de tuiles radio, sélecteur d’images par seconde segmenté et mixeur audio repensé.
   - Page **Réglages** (`Ctrl+,`, retour `Échap`) organisée en groupes façon Paramètres Windows, avec recherche manuelle de mise à jour.
   - Toutes les actions accessibles depuis le menu de la zone de notification et au clavier.
+- **Améliorations moteur et ergonomie** :
+  - Commandes CLI vers l’instance active (`--start`, `--stop`, `--toggle`, `--show`, `--exit`) pour Stream Deck et raccourcis.
+  - Filtrage audio par application (`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`) avec reconnexion automatique au redémarrage d’un jeu.
+  - Reprise automatique toutes les 2 s si un micro ou une sortie audio est débranché ou verrouillé (silence continu, aucune coupure vidéo).
+  - Adaptation à la volée des changements de résolution en jeu (ex. 4:3 étiré / Alt-Tab) sans recréer l’encodeur GPU ni redimensionner la source OBS.
+  - Option **Masquer de la capture** (`WDA_EXCLUDEFROMCAPTURE`) et anonymisation automatique de `%USERPROFILE%` dans les journaux.
 
 ## 2.0.1
 

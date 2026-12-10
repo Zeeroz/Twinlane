@@ -312,7 +312,7 @@
                                                Width="18" VerticalAlignment="Center" Foreground="{DynamicResource ChalkText}" />
                                 <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
                                     <TextBlock x:Name="SystemAudioTitle" Style="{StaticResource RowLabel}" Text="{l:Tr 'Son du PC', 'PC audio'}" />
-                                    <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Jeu et applications, vers OBS', 'Game and apps, to OBS'}" />
+                                    <TextBlock x:Name="SystemSubtitleText" Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Jeu et applications, vers OBS', 'Game and apps, to OBS'}" />
                                 </StackPanel>
                                 <ui:ToggleSwitch x:Name="SystemAudioSwitch" Grid.Column="2" VerticalAlignment="Center"
                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
@@ -622,10 +622,10 @@
         </Grid>
 
         <!-- ==================== VUE RÉGLAGES (FAÇON PARAMÈTRES WINDOWS) ==================== -->
-        <Grid x:Name="SettingsView" Grid.Row="2" Margin="20,0,20,20" Visibility="Collapsed">
+        <Grid x:Name="SettingsView" Grid.Row="2" Margin="20,0,20,14" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="14" />
+                <RowDefinition Height="10" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
@@ -654,7 +654,7 @@
                     <!-- Colonne gauche : Encodage vidéo, Démarrage, Dépannage -->
                     <StackPanel Grid.Column="0">
                         <!-- Groupe Encodage vidéo (PC de jeu uniquement) -->
-                        <StackPanel x:Name="SettingsEncodeGroup" Margin="0,0,0,16">
+                        <StackPanel x:Name="SettingsEncodeGroup" Margin="0,0,0,12">
                             <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Encodage vidéo', 'Video encoding'}" />
                             <Border Style="{StaticResource SettingsRowTop}">
                                 <Grid>
@@ -693,7 +693,7 @@
                         </StackPanel>
 
                         <!-- Groupe Démarrage -->
-                        <StackPanel Margin="0,0,0,16">
+                        <StackPanel Margin="0,0,0,12">
                             <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Démarrage', 'Startup'}" />
                             <Border x:Name="AutostartRowBorder" Style="{StaticResource SettingsRowTop}">
                                 <Grid>
@@ -717,7 +717,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <Border x:Name="AutoStreamRow" Style="{StaticResource SettingsRowBottom}">
+                            <Border x:Name="AutoStreamRow" Style="{StaticResource SettingsRowMid}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -735,6 +735,28 @@
                                         <ui:ToggleSwitch x:Name="AutoStreamSwitch" VerticalAlignment="Center"
                                                          FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
                                                          AutomationProperties.Name="{l:Tr 'Passer en direct au lancement', 'Go live on launch'}"
+                                                         Click="Options_Toggled" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="HideCaptureRow" Style="{StaticResource SettingsRowBottom}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Masquer de la capture', 'Hide from capture'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Fenêtre Twinlane invisible dans le flux OBS', 'Keep Twinlane window out of the OBS stream'}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="HideCaptureStateText" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                   FontSize="12.5" Foreground="{DynamicResource MutedText}"
+                                                   Text="{l:Tr 'Désactivé', 'Off'}" />
+                                        <ui:ToggleSwitch x:Name="HideCaptureSwitch" VerticalAlignment="Center"
+                                                         FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                         AutomationProperties.Name="{l:Tr 'Masquer de la capture', 'Hide from capture'}"
                                                          Click="Options_Toggled" />
                                     </StackPanel>
                                 </Grid>
@@ -766,7 +788,7 @@
                     <!-- Colonne droite : Périphériques audio, À propos -->
                     <StackPanel Grid.Column="2">
                         <!-- Groupe Périphériques audio -->
-                        <StackPanel Margin="0,0,0,16">
+                        <StackPanel Margin="0,0,0,12">
                             <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Périphériques audio', 'Audio devices'}" />
 
                             <StackPanel x:Name="GameAudioSettings">
@@ -804,7 +826,7 @@
                                                   AutomationProperties.Name="{l:Tr 'Micro', 'Microphone'}" />
                                     </Grid>
                                 </Border>
-                                <Border Style="{StaticResource SettingsRowBottom}">
+                                <Border Style="{StaticResource SettingsRowMid}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -819,6 +841,24 @@
                                                   FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
                                                   SelectionChanged="ReturnDevice_Changed"
                                                   AutomationProperties.Name="{l:Tr 'Casque', 'Headset'}" />
+                                    </Grid>
+                                </Border>
+                                <Border Style="{StaticResource SettingsRowBottom}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Applications audio', 'Captured apps'}" />
+                                            <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Vide = tout · ex. cs2.exe, spotify.exe', 'Empty = all · e.g. cs2.exe, spotify.exe'}" />
+                                        </StackPanel>
+                                        <ui:TextBox x:Name="CapturedAppsBox" Grid.Column="2" VerticalAlignment="Center"
+                                                    PlaceholderText="{l:Tr 'Tout le PC', 'All PC audio'}"
+                                                    FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                    AutomationProperties.Name="{l:Tr 'Applications audio', 'Captured apps'}"
+                                                    LostFocus="CapturedApps_Changed" KeyDown="CapturedApps_KeyDown" />
                                     </Grid>
                                 </Border>
                             </StackPanel>

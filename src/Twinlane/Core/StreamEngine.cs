@@ -147,7 +147,8 @@ public sealed class StreamEngine : IDisposable
         if (a == null) return;
         Task.Run(() => a.Configure(
             s.SystemAudio, s.SystemAudioDeviceId, (float)s.SystemVolume,
-            s.Microphone, s.MicrophoneDeviceId, (float)s.MicrophoneVolume)).Wait();
+            s.Microphone, s.MicrophoneDeviceId, (float)s.MicrophoneVolume,
+            s.CapturedApps)).Wait();
     }
 
     public void SetVolumes(double system, double mic) => _audio?.SetVolumes((float)system, (float)mic);
@@ -255,6 +256,13 @@ public sealed class StreamEngine : IDisposable
                 }
                 catch (CaptureLostException ex)
                 {
+                    // Réacquisition rapide à la volée (ex. changement de résolution 4:3 en jeu ou Alt-Tab) sans couper l'encodeur ni OBS.
+                    if (cap != null && enc != null && cap.TryReacquireInPlace())
+                    {
+                        failures = 0;
+                        next = sw.ElapsedTicks;
+                        continue;
+                    }
                     DisposeDirect(ref cap, ref enc);
                     Log.WarnThrottled("capture-lost", "Capture perdue : " + ex.Message, TimeSpan.FromSeconds(10));
                     SetState(EngineState.Recovering, ex.Message);

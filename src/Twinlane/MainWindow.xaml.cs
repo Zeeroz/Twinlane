@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -29,6 +31,12 @@ public sealed record Choice(string Label, int Value) { public override string To
 
 public partial class MainWindow : FluentWindow
 {
+    private const uint WDA_NONE = 0x00000000;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
     private readonly Choice[] Resolutions =
     {
         new(T("Native", "Native"), 0),
@@ -104,10 +112,12 @@ public partial class MainWindow : FluentWindow
         UpdateUiState();
         _loading = false;
 
+        SourceInitialized += (_, _) => ApplyWindowCaptureAffinity();
         Loaded += (_, _) =>
         {
             if (!_previewOpaqueBg)
                 SystemThemeWatcher.Watch(this, WindowBackdropType.Mica, updateAccents: false);
+            ApplyWindowCaptureAffinity();
             UpdatePulseAnimation(_pulseActive);
         };
         PreviewKeyDown += MainWindow_PreviewKeyDown;
@@ -464,8 +474,11 @@ public partial class MainWindow : FluentWindow
 
         AutostartSwitch.IsChecked = Autostart.IsEnabled;
         AutoStreamSwitch.IsChecked = _s.AutoStartStream;
+        HideCaptureSwitch.IsChecked = _s.HideWindowFromCapture;
+        CapturedAppsBox.Text = _s.CapturedApps ?? "";
         AppVersionRun.Text = $"Twinlane {Updater.CurrentVersionString}";
         UpdateStartupStateLabels();
+        UpdateSystemSubtitle();
         UpdateVolumeTexts();
         UpdateAudioTrackVisuals();
     }
@@ -474,6 +487,27 @@ public partial class MainWindow : FluentWindow
     {
         AutostartStateText.Text = AutostartSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
         AutoStreamStateText.Text = AutoStreamSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
+        HideCaptureStateText.Text = HideCaptureSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
+    }
+
+    private void UpdateSystemSubtitle()
+    {
+        var apps = AppAudioCapture.ParseNames(_s.CapturedApps);
+        SystemSubtitleText.Text = apps.Count > 0
+            ? T($"Uniquement : {string.Join(", ", apps.OrderBy(a => a))}", $"Only: {string.Join(", ", apps.OrderBy(a => a))}")
+            : T("Jeu et applications, vers OBS", "Game and apps, to OBS");
+    }
+
+    private void ApplyWindowCaptureAffinity()
+    {
+        if (_previewOpaqueBg) return;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                SetWindowDisplayAffinity(hwnd, _s.HideWindowFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        }
+        catch { /* ignoré */ }
     }
 
     private void UpdateAudioTrackVisuals()
@@ -632,20 +666,23 @@ public partial class MainWindow : FluentWindow
 
     private void StartButton_Click(object sender, RoutedEventArgs e) => ToggleMainAction();
 
+    public void SetStreamSharing(bool enable)
+    {
+        if (!IsStreamPc || _s.ShareAudio == enable) return;
+        _s.ShareAudio = enable;
+        _s.Save();
+        _loading = true;
+        ShareAudioSwitch.IsChecked = _s.ShareAudio;
+        _loading = false;
+        ApplyLink();
+        UpdateAudioTrackVisuals();
+        UpdateVolumeTexts();
+        UpdateUiState();
+    }
+
     public void ToggleMainAction()
     {
-        if (IsStreamPc)
-        {
-            _s.ShareAudio = !_link.IsSharing;
-            _s.Save();
-            _loading = true;
-            ShareAudioSwitch.IsChecked = _s.ShareAudio;
-            _loading = false;
-            ApplyLink();
-            UpdateAudioTrackVisuals();
-            UpdateVolumeTexts();
-            UpdateUiState();
-        }
+        if (IsStreamPc) SetStreamSharing(!_link.IsSharing);
         else if (_engine.IsRunning) StopStream();
         else StartStream();
     }
@@ -731,7 +768,7 @@ public partial class MainWindow : FluentWindow
         StreamPanel.Visibility = StreamAudioSettings.Visibility = SettingsObsPluginRow.Visibility =
             stream ? Visibility.Visible : Visibility.Collapsed;
         GamePanel.Visibility = GameAudioSettings.Visibility = SettingsEncodeGroup.Visibility = AutoStreamRow.Visibility =
-            stream ? Visibility.Collapsed : Visibility.Visible;
+            HideCaptureRow.Visibility = stream ? Visibility.Collapsed : Visibility.Visible;
 
         AutostartRowBorder.Style = (Style)FindResource(stream ? "SettingsRowSingle" : "SettingsRowTop");
         AboutVersionRowBorder.Style = (Style)FindResource(stream ? "SettingsRowTop" : "SettingsRowSingle");
@@ -1201,8 +1238,32 @@ public partial class MainWindow : FluentWindow
         try { Autostart.Set(AutostartSwitch.IsChecked == true); }
         catch (Exception ex) { ShowError(ex.Message); }
         _s.AutoStartStream = AutoStreamSwitch.IsChecked == true;
+        _s.HideWindowFromCapture = HideCaptureSwitch.IsChecked == true;
         _s.Save();
+        ApplyWindowCaptureAffinity();
         UpdateStartupStateLabels();
+    }
+
+    private void CapturedApps_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyCapturedAppsFilter();
+            Keyboard.ClearFocus();
+        }
+    }
+
+    private void CapturedApps_Changed(object sender, RoutedEventArgs e) => ApplyCapturedAppsFilter();
+
+    private void ApplyCapturedAppsFilter()
+    {
+        if (_loading) return;
+        var val = (CapturedAppsBox.Text ?? "").Trim();
+        if (string.Equals(val, _s.CapturedApps ?? "", StringComparison.Ordinal)) return;
+        _s.CapturedApps = val;
+        _s.Save();
+        UpdateSystemSubtitle();
+        ApplyAudioLive();
     }
 
     private void Identify_Click(object sender, RoutedEventArgs e)

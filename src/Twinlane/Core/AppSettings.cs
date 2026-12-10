@@ -29,6 +29,10 @@ public sealed class AppSettings
     public bool SystemAudio { get; set; } = true;
     public string SystemAudioDeviceId { get; set; } = "";
     public double SystemVolume { get; set; } = 1.0;
+    /// <summary>Vide = tout le son du PC (sauf Twinlane). Sinon, liste d'exécutables séparés par virgule (ex. « cs2.exe, spotify.exe »).</summary>
+    public string CapturedApps { get; set; } = "";
+    /// <summary>Exclut la fenêtre Twinlane de la capture d'écran (WDA_EXCLUDEFROMCAPTURE).</summary>
+    public bool HideWindowFromCapture { get; set; }
 
     public bool Microphone { get; set; }
     public string MicrophoneDeviceId { get; set; } = "";

@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -18,6 +20,7 @@ public partial class App : Application
 {
     private const string MutexName = "Twinlane.SingleInstance.v1";
     private const string ShowEventName = "Twinlane.ShowWindow.v1";
+    private const string ControlPipeName = "Twinlane.Control.v1";
     private const string AppUserModelId = "Twinlane.Desktop.v1";
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -47,6 +50,7 @@ public partial class App : Application
 
     private Mutex? _mutex;
     private EventWaitHandle? _showEvent;
+    private CancellationTokenSource? _ipcCts;
     private TrayIcon? _tray;
     private MainWindow? _window;
     private ApplicationTheme _currentTheme = ApplicationTheme.Dark;
@@ -159,6 +163,7 @@ public partial class App : Application
             return;
         }
 
+        string? cliCommand = ParseCliCommand(e.Args);
         bool updated = e.Args.Contains("--updated");
         bool restarted = e.Args.Contains("--restart");
         _mutex = new Mutex(true, MutexName, out var isFirst);
@@ -168,8 +173,22 @@ public partial class App : Application
         }
         if (!isFirst)
         {
-            try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { /* ignoré */ }
-            Shutdown();
+            // Une instance tourne déjà : on lui transmet la commande CLI (--start/--stop/--toggle/--show/--exit).
+            string cmd = cliCommand ?? "show";
+            if (!TrySendCliCommand(cmd) && cmd == "show")
+            {
+                try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { /* ignoré */ }
+            }
+            Shutdown(0);
+            return;
+        }
+        if (cliCommand is "stop" or "exit")
+        {
+            // Rien à arrêter si aucune instance n'est active.
+            _mutex.ReleaseMutex();
+            _mutex.Dispose();
+            _mutex = null;
+            Shutdown(0);
             return;
         }
 
@@ -180,6 +199,14 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(ShowMainWindow);
         }) { IsBackground = true, Name = "Twinlane instance" };
         listener.Start();
+
+        _ipcCts = new CancellationTokenSource();
+        var pipeThread = new Thread(() => ControlPipeLoop(_ipcCts.Token))
+        {
+            IsBackground = true,
+            Name = "Twinlane CLI",
+        };
+        pipeThread.Start();
 
         Thread.CurrentThread.Name ??= "interface";
         AppSettings.MigrateLegacyIfNeeded();
@@ -230,12 +257,96 @@ public partial class App : Application
             ExitApp);
         Engine.StateChanged += (state, _) => Dispatcher.BeginInvoke(() => _tray?.SetLive(state == EngineState.Live, Settings.Role));
 
-        bool toTray = !updated && !restarted && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
+        bool toTray = !updated && !restarted && cliCommand != "show"
+            && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
         if (updated) _window.ShowUpdatedNotice();
         if (!toTray) _window.Show();
 
-        if (Settings.AutoStartStream && Settings.Role == PcRole.Game) _window.StartStream();
+        if (cliCommand is "start" or "toggle")
+        {
+            if (Settings.Role == PcRole.Game) _window.StartStream();
+            else _window.SetStreamSharing(true);
+        }
+        else if (Settings.AutoStartStream && Settings.Role == PcRole.Game)
+        {
+            _window.StartStream();
+        }
         _tray.SetLive(Settings.Role == PcRole.Stream ? Link.IsSharing : Engine.State == EngineState.Live, Settings.Role);
+    }
+
+    private static string? ParseCliCommand(string[] args)
+    {
+        foreach (var raw in args)
+        {
+            switch (raw.ToLowerInvariant())
+            {
+                case "--start": return "start";
+                case "--stop": return "stop";
+                case "--toggle": return "toggle";
+                case "--show": return "show";
+                case "--exit": return "exit";
+            }
+        }
+        return null;
+    }
+
+    private static bool TrySendCliCommand(string command)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", ControlPipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect(1500);
+            var bytes = Encoding.UTF8.GetBytes(command + "\n");
+            client.Write(bytes, 0, bytes.Length);
+            client.Flush();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private void ControlPipeLoop(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var server = new NamedPipeServerStream(
+                    ControlPipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                server.WaitForConnectionAsync(ct).GetAwaiter().GetResult();
+                using var reader = new StreamReader(server, Encoding.UTF8);
+                var cmd = reader.ReadLine()?.Trim().ToLowerInvariant();
+                if (!string.IsNullOrEmpty(cmd))
+                    Dispatcher.BeginInvoke(() => HandleCliCommand(cmd));
+            }
+            catch (OperationCanceledException) { return; }
+            catch { Thread.Sleep(100); }
+        }
+    }
+
+    private void HandleCliCommand(string cmd)
+    {
+        Log.Info($"Commande CLI reçue : --{cmd}");
+        switch (cmd)
+        {
+            case "start":
+                if (Settings.Role == PcRole.Game) _window?.StartStream();
+                else _window?.SetStreamSharing(true);
+                break;
+            case "stop":
+                if (Settings.Role == PcRole.Game) _window?.StopStream();
+                else _window?.SetStreamSharing(false);
+                break;
+            case "toggle":
+                _window?.ToggleMainAction();
+                break;
+            case "show":
+                ShowMainWindow();
+                break;
+            case "exit":
+                ExitApp();
+                break;
+        }
     }
 
     private void RenderUiPreviews(string outDir)
@@ -348,6 +459,9 @@ public partial class App : Application
         NdiLib.Shutdown();
         _tray?.Dispose();
         _tray = null;
+        _ipcCts?.Cancel();
+        _ipcCts?.Dispose();
+        _ipcCts = null;
         _showEvent?.Dispose();
         Log.Flush();
         _mutex?.ReleaseMutex();

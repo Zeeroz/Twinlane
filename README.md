@@ -27,6 +27,17 @@ Les deux PC doivent être sur le même réseau local (Ethernet gigabit recommand
 
 - **Son du PC de stream dans le casque du joueur** : laissez **Partager le son** actif sur le PC de stream et **Retour du PC de stream** activé sur le PC de jeu. Le processus OBS est exclu automatiquement de la capture afin d’éviter tout écho du jeu.
 - **Micro du joueur dans Discord (PC de stream)** : cliquez sur **Installer** face à **VB-CABLE** dans la carte **Composants** (PC de stream), puis sélectionnez **CABLE Output** comme microphone dans Discord.
+- **Filtrage audio par application (PC de jeu)** : dans **Réglages → Périphériques audio → Applications audio**, indiquez une ou plusieurs applications (ex. `cs2.exe, spotify.exe`) pour ne capturer que leur son (reconnexion automatique si le jeu redémarre). Si un micro est débranché ou bloqué, le direct continue en silence et se reconnecte automatiquement toutes les 2 secondes.
+
+## Contrôle en ligne de commande (Stream Deck / raccourcis)
+
+```powershell
+Twinlane.exe --start    # Passer en direct (ou reprendre le partage audio)
+Twinlane.exe --stop     # Couper le direct (ou mettre en pause)
+Twinlane.exe --toggle   # Basculer direct / hors ligne
+Twinlane.exe --show     # Afficher la fenêtre au premier plan
+Twinlane.exe --exit     # Fermer proprement Twinlane
+```
 
 ## Mises à jour
 
