@@ -1,52 +1,90 @@
 # Twinlane
 
-**English** · [Français](README.fr.md)
+Deux PC. Un seul lien.
 
-Twinlane streams your gaming PC's screen and audio to OBS Studio on your streaming PC over your local network with **~3 ms latency**, **near-zero CPU usage (< 0.2%)**, and **no capture card**.
+[Télécharger Twinlane](https://github.com/Zeeroz/Twinlane/releases/latest) · [Notes de version](CHANGELOG.md) · [English version](README.en.md)
 
-No Sunshine, no NDI Runtime, no DistroAV, no account — free and open-source.
+Twinlane est une application Windows open source qui envoie l’écran et le son de votre PC de jeu vers OBS Studio sur votre PC de stream via le réseau local, avec **~3 ms de latence**, **< 0,2 % de CPU** et **sans carte d’acquisition**. Aucun compte, aucun runtime NDI, aucun DistroAV ni Sunshine n’est nécessaire.
 
-## How it works
+![Interface Twinlane](docs/Twinlane-apercu.png)
 
-- **Gaming PC (`Twinlane.exe`)**: DXGI Desktop Duplication → GPU NV12 conversion → direct hardware encoding (**NVENC Direct** on NVIDIA with 1-pass ultra-low-latency & Intra-Refresh, or Media Foundation hardware MFT on AMD/Intel) → LAN UDP stream (video + 5 ms PCM audio). Sleeps at 0% GPU/CPU when OBS is not connected.
-- **Streaming PC (`twinlane-obs.dll` native OBS plugin)**: auto-discovers your gaming PC on the LAN, decodes on GPU via **D3D11VA Zero-Copy** (`gs_texture_open_shared`), and outputs video & audio directly inside OBS Studio 30–33+.
-- **Bidirectional LAN audio**: hear Discord/Spotify from your streaming PC in your gaming headset (with automatic OBS exclusion, zero echo) and route your gaming mic into Discord via 1-click VB-CABLE setup.
+## Installer
 
-## Installation
+Téléchargez l’installeur **Twinlane-Setup.exe** dans les [releases officielles](https://github.com/Zeeroz/Twinlane/releases) et lancez-le sur les deux PC. Il installe Twinlane pour votre compte dans `%LocalAppData%\Programs\Twinlane`, sans droits administrateur, avec des raccourcis Bureau et menu Démarrer. Windows 10 (version 2004 ou ultérieure) ou Windows 11 en x64 est requis ; le runtime .NET est inclus.
 
-Download `Twinlane-Setup.exe` from the [latest release](https://github.com/Zeeroz/Twinlane/releases/latest) and run it on both PCs (installs in `%LocalAppData%\Programs\Twinlane`, no administrator rights required). Existing settings and OBS scenes are migrated automatically.
+Les exécutables ne sont pas encore signés Authenticode. L’empreinte SHA-256 est publiée avec chaque livraison (`Twinlane-Setup.exe.sha256`). Les réglages et journaux sont conservés dans `%AppData%\Twinlane` ; lors d’une migration depuis l’ancien nom **FenixLink**, le profil, la clé de démarrage automatique, les scènes OBS existantes et le plugin OBS sont repris automatiquement.
 
-**Streaming PC:**
-1. Open Twinlane and select **Streaming PC** at the top.
-2. Click **Install** next to **Twinlane Direct OBS Plugin** (installs `twinlane-obs.dll` into OBS Studio in 1 click).
-3. Restart OBS Studio, add a **Twinlane (Direct GPU)** source (`Sources → + → Twinlane (Direct GPU)`), and leave it on **Automatic**.
+## Premier direct
 
-**Gaming PC:**
-1. Open Twinlane (**Gaming PC**), pick your display, resolution, and frame rate.
-2. Click **Go live** (`Ctrl+L`). Allow Twinlane through Windows Firewall (private networks) if prompted.
+1. **Sur le PC de stream** : ouvrez Twinlane, sélectionnez **PC de stream** dans la barre de titre, puis cliquez sur **Installer** face à **Plugin OBS Twinlane Direct** (installe `twinlane-obs.dll` dans OBS Studio en un clic).
+2. Redémarrez OBS Studio, ajoutez une source **Twinlane (Direct GPU)** (`Sources → + → Twinlane (Direct GPU)`) et laissez le champ sur **Automatique**.
+3. **Sur le PC de jeu** : ouvrez Twinlane (**PC de jeu**), choisissez l’écran, la résolution de sortie et les images par seconde.
+4. Cliquez sur **Passer en direct** (`Ctrl+L`). Autorisez Twinlane dans le pare-feu Windows (réseaux privés) si la demande apparaît.
 
-Both PCs should be on the same local network (Gigabit Ethernet recommended; UDP ports `47810–47812` and `47816`).
+Les deux PC doivent être sur le même réseau local (Ethernet gigabit recommandé ; ports UDP `47810–47812` et `47816`). Tant qu’OBS est fermé ou qu’aucune source n’est abonnée, le PC de jeu reste en veille complète à **0 % GPU / 0 % CPU**.
 
-## Audio routing (optional)
+## Audio bidirectionnel
 
-- **Streaming PC audio in gaming headset**: keep **Share audio** on in the Streaming PC tab and **Stream PC return** on in the Gaming PC tab. OBS audio is automatically excluded so game sound never echoes back.
-- **Gaming PC mic in Discord on the streaming PC**: click **Install** next to **VB-CABLE** in Twinlane (Streaming PC), then choose **CABLE Output** as your microphone in Discord.
+- **Son du PC de stream dans le casque du joueur** : laissez **Partager le son** actif sur le PC de stream et **Retour du PC de stream** activé sur le PC de jeu. Le processus OBS est exclu automatiquement de la capture afin d’éviter tout écho du jeu.
+- **Micro du joueur dans Discord (PC de stream)** : cliquez sur **Installer** face à **VB-CABLE** dans la carte **Composants** (PC de stream), puis sélectionnez **CABLE Output** comme microphone dans Discord.
 
-## Building from source
+## Mises à jour
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compiles `twinlane-obs.dll` and `twinlane-nvenc.dll`), and optionally [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
+Dans **Réglages (`Ctrl+,`) → À propos**, cliquez sur **Rechercher une mise à jour** (Twinlane vérifie également au lancement puis toutes les 6 heures sans rien installer automatiquement). Avant toute installation, l’empreinte SHA-256 de `Twinlane-Setup.exe` est contrôlée à partir du fichier `.sha256` publié sur GitHub, puis l’installeur silencieux remplace l’application et la relance. Une mise à jour n’est jamais lancée pendant un direct actif.
+
+## Fonctionnement et latence
+
+```text
+PC de jeu  : Capture DXGI → NV12 en VRAM (ID3D11VideoProcessor)
+               → Encodeur matériel GPU (NVENC Direct 1 passe + Intra-Refresh, ou AMF / QSV)
+               → Paquets UDP LAN (vidéo Annex-B + audio PCM 48 kHz par blocs de 5 ms)
+PC de stream : Plugin OBS natif C++20 (twinlane-obs.dll)
+               → Décodeur matériel D3D11VA zéro copie (gs_texture_open_shared) → OBS Studio
+```
+
+Sur NVIDIA, Twinlane pilote directement `nvEncodeAPI64.dll` en mode ultra-basse latence avec **Intra-Refresh** (pas de pic réseau périodique sur les images clés, H.264 / HEVC / AV1 sur RTX 4000+). Sur AMD et Intel, l’encodage matériel passe automatiquement par Media Foundation GPU. L’interface WPF suit automatiquement le thème clair ou sombre de Windows avec le matériau **Mica** et expose toutes les commandes dans la zone de notification.
+
+## Compiler et tester
+
+Prérequis : Windows 10/11 x64, [SDK .NET 10](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compile les bibliothèques natives C++20 `twinlane-obs.dll` et `twinlane-nvenc.dll`), et [Inno Setup 6](https://jrsoftware.org/isinfo.php) pour générer l’installeur.
 
 ```powershell
-# Standalone exe + OBS plugin
+git clone https://github.com/Zeeroz/Twinlane.git
+cd Twinlane
+
+# Compilation Release (.NET)
+dotnet build src\Twinlane\Twinlane.csproj -c Release
+
+# Exécutable autonome + DLL natives (sans installeur)
 powershell -ExecutionPolicy Bypass -File build.ps1 -NoInstaller
 
-# Full release build (exe + installer + SHA-256)
+# Build release complet (exe + plugin OBS + installeur + SHA-256)
 powershell -ExecutionPolicy Bypass -File build.ps1 -Version 2.1.0
 ```
 
-## Diagnostics
+Les livrables sont générés dans `dist/`. Le workflow GitHub Actions (`.github/workflows/release.yml`) compile les DLL C++, l’exécutable autonome et l’installeur dès qu’un tag `v*.*.*` est poussé.
+
+Diagnostics intégrés :
 
 ```powershell
-Twinlane.exe --directtest C:\temp\tl-direct   # GPU encoder benchmark (ms & CPU %)
-Twinlane.exe --linktest   C:\temp\tl-link     # Bidirectional audio link test
+dist\Twinlane.exe --directtest C:\temp\tl-direct   # Banc de test encodeur GPU (ms et % CPU)
+dist\Twinlane.exe --linktest   C:\temp\tl-link     # Test du lien audio bidirectionnel et exclusion OBS
 ```
+
+## Organisation
+
+| Dossier | Contenu |
+| --- | --- |
+| `src/Twinlane` | Application Windows WPF (.NET 10), capture DXGI, audio WASAPI, moteur Direct UDP et mise à jour |
+| `src/Twinlane.ObsPlugin` | Plugin OBS Studio natif en C++20 (`twinlane-obs.dll`, décodeur D3D11VA zéro copie, sans dépendance FFmpeg/SDK) |
+| `src/Twinlane.Nvenc` | Wrapper C++20 direct sur `nvEncodeAPI64.dll` (`twinlane-nvenc.dll`, ultra-basse latence + Intra-Refresh) |
+| `installer/` | Script Inno Setup 6 (`Twinlane.iss`) et migration automatique depuis FenixLink |
+| `tools/` | Générateur d’icônes multi-résolutions (`make-icon.ps1`) |
+| `docs/` | Visuels de présentation |
+| `.github/workflows/` | Publication automatisée des releases Windows |
+
+## Contribuer et licences
+
+Le code de Twinlane est distribué sous [licence MIT](LICENSE).
+
+Consultez [CONTRIBUTING.md](CONTRIBUTING.md) avant d’ouvrir une pull request et [SECURITY.md](SECURITY.md) pour signaler un problème de sécurité. N’ajoutez jamais de journaux bruts ou d’informations réseau privées dans une issue publique.
