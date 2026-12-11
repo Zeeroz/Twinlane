@@ -76,6 +76,7 @@ public partial class MainWindow : FluentWindow
     private DateTime? _lastUpdateCheck;
     private bool _loading = true;
     private bool _inSettings;
+    private HwndSource? _hwndSource;
     private bool _exiting;
     private bool _closed;
     private bool _updating;
@@ -113,6 +114,7 @@ public partial class MainWindow : FluentWindow
         _loading = false;
 
         SourceInitialized += (_, _) => ApplyWindowCaptureAffinity();
+        ContentRendered += (_, _) => Dispatcher.BeginInvoke(InstallTitleBarHitTestHook);
         Loaded += (_, _) =>
         {
             if (!_previewOpaqueBg)
@@ -1323,9 +1325,51 @@ public partial class MainWindow : FluentWindow
         base.OnClosing(e);
     }
 
+    private const int WmNcHitTest = 0x0084;
+    private const int HtClient = 1;
+
+    private void InstallTitleBarHitTestHook()
+    {
+        if (_hwndSource != null) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(TitleBarNavHitTestHook);
+    }
+
+    private IntPtr TitleBarNavHitTestHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != WmNcHitTest || !TitleNavPanel.IsVisible)
+            return IntPtr.Zero;
+
+        try
+        {
+            if (PresentationSource.FromVisual(TitleNavPanel) == null)
+                return IntPtr.Zero;
+
+            long lp = lParam.ToInt64();
+            int screenX = unchecked((short)(lp & 0xFFFF));
+            int screenY = unchecked((short)((lp >> 16) & 0xFFFF));
+            Point local = TitleNavPanel.PointFromScreen(new Point(screenX, screenY));
+            if (new Rect(TitleNavPanel.RenderSize).Contains(local))
+            {
+                handled = true;
+                return new IntPtr(HtClient);
+            }
+        }
+        catch
+        {
+            // Fenêtre en cours de fermeture ou hors arbre visuel.
+        }
+
+        return IntPtr.Zero;
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _hwndSource?.RemoveHook(TitleBarNavHitTestHook);
+        _hwndSource = null;
         StopPulseStoryboard();
         base.OnClosed(e);
     }
