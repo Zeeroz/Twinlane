@@ -59,6 +59,12 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     public double LatencyMs => BufferMs + OutputLatencyMs;
     /// <summary>Nombre de coupures depuis le démarrage (diagnostic).</summary>
     public int Underruns { get; private set; }
+    /// <summary>Nombre de rattrapages d'horloge (échantillons sautés pour éviter la dérive).</summary>
+    public int DriftSkips { get; private set; }
+    /// <summary>Remplissage instantané du tampon de réception, en millisecondes.</summary>
+    public double FillMs => _ring.Count * 1000.0 / Rate;
+    private long _packetsReceived;
+    public long PacketsReceived => Interlocked.Read(ref _packetsReceived);
 
     /// <param name="device">Sortie de lecture (le récepteur en prend possession) ; null = ne rien jouer.</param>
     public AudioLinkReceiver(int port, MMDevice? device, string threadName)
@@ -112,6 +118,7 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
                     _source = ((IPEndPoint)new IPEndPoint(IPAddress.Any, 0).Create(from)).Address;
                 }
                 Interlocked.Exchange(ref _lastPacketMs, now);
+                Interlocked.Increment(ref _packetsReceived);
 
                 if (pcm.Length < frames * 2) pcm = new float[frames * 2];
                 var body = buffer.AsSpan(AudioPacket.HeaderSize);
@@ -140,7 +147,11 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
         if (!_priming)
         {
             // Horloges des deux PC légèrement différentes : on rattrape le retard accumulé.
-            if (avail > target + DriftMarginFrames) _ring.Skip(avail - target);
+            if (avail > target + DriftMarginFrames)
+            {
+                _ring.Skip(avail - target);
+                DriftSkips++;
+            }
             int read = _ring.ReadAdd(_left, _right, frames, Volume, out float peak);
             Peak = peak;
             if (read < frames)

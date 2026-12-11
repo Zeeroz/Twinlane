@@ -520,6 +520,7 @@ public partial class MainWindow : FluentWindow
         AutostartSwitch.IsChecked = Autostart.IsEnabled;
         AutoStreamSwitch.IsChecked = _s.AutoStartStream;
         HideCaptureSwitch.IsChecked = _s.HideWindowFromCapture;
+        DetailedLogsSwitch.IsChecked = _s.DetailedLogs;
         CapturedAppsBox.Text = _s.CapturedApps ?? "";
         AppVersionRun.Text = $"Twinlane {Updater.CurrentVersionString}";
         UpdateStartupStateLabels();
@@ -533,6 +534,7 @@ public partial class MainWindow : FluentWindow
         AutostartStateText.Text = AutostartSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
         AutoStreamStateText.Text = AutoStreamSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
         HideCaptureStateText.Text = HideCaptureSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
+        DetailedLogsStateText.Text = DetailedLogsSwitch.IsChecked == true ? T("Activé", "On") : T("Désactivé", "Off");
     }
 
     private void UpdateSystemSubtitle()
@@ -1293,7 +1295,12 @@ public partial class MainWindow : FluentWindow
         catch (Exception ex) { ShowError(ex.Message); }
         _s.AutoStartStream = AutoStreamSwitch.IsChecked == true;
         _s.HideWindowFromCapture = HideCaptureSwitch.IsChecked == true;
+        bool wasDetailed = _s.DetailedLogs;
+        _s.DetailedLogs = DetailedLogsSwitch.IsChecked == true;
         _s.Save();
+        _engine.DetailedLogs = _s.DetailedLogs;
+        if (wasDetailed != _s.DetailedLogs)
+            Log.Info(_s.DetailedLogs ? "Journal détaillé activé (télémétrie toutes les 5 s)" : "Journal détaillé désactivé");
         ApplyWindowCaptureAffinity();
         UpdateStartupStateLabels();
     }

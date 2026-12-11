@@ -44,6 +44,11 @@ internal sealed class DirectVideoSender : IDisposable
     private int _avgEncodeUs;
     private long _bytesSent;
     private long _packetsSent;
+    private long _audioPacketsSent;
+    private long _idrRequestsReceived;
+    private long _keyFramesSent;
+    private long _pingCount;
+    private int _maxFrameBytes;
 
     public int Port { get; }
     public int SubscriberCount
@@ -65,6 +70,11 @@ internal sealed class DirectVideoSender : IDisposable
     }
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long PacketsSent => Interlocked.Read(ref _packetsSent);
+    public long AudioPacketsSent => Interlocked.Read(ref _audioPacketsSent);
+    public long IdrRequestsReceived => Interlocked.Read(ref _idrRequestsReceived);
+    public long KeyFramesSent => Interlocked.Read(ref _keyFramesSent);
+    public long PingCount => Interlocked.Read(ref _pingCount);
+    public int ConsumeMaxFrameBytes() => Interlocked.Exchange(ref _maxFrameBytes, 0);
     public double AvgEncodeMs => Volatile.Read(ref _avgEncodeUs) / 1000.0;
 
     public DirectVideoSender(int port = DirectProtocol.DefaultPort)
@@ -111,8 +121,15 @@ internal sealed class DirectVideoSender : IDisposable
         if (chunkCount > ushort.MaxValue) return;
 
         byte flags = 0;
-        if (isKeyFrame) flags |= (byte)DirectVideoFlags.KeyFrame;
+        if (isKeyFrame)
+        {
+            flags |= (byte)DirectVideoFlags.KeyFrame;
+            Interlocked.Increment(ref _keyFramesSent);
+        }
         if (hasConfig) flags |= (byte)DirectVideoFlags.HasConfig;
+
+        int prevMax = Volatile.Read(ref _maxFrameBytes);
+        if (data.Length > prevMax) Interlocked.CompareExchange(ref _maxFrameBytes, data.Length, prevMax);
 
         int offset = 0;
         for (int i = 0; i < chunkCount; i++)
@@ -168,7 +185,11 @@ internal sealed class DirectVideoSender : IDisposable
                 var span = _audioPacket.AsSpan(0, packetLen);
                 for (int t = 0; t < targets.Length; t++)
                 {
-                    try { _socket.SendTo(span, SocketFlags.None, targets[t]); }
+                    try
+                    {
+                        _socket.SendTo(span, SocketFlags.None, targets[t]);
+                        Interlocked.Increment(ref _audioPacketsSent);
+                    }
                     catch { /* ignoré */ }
                 }
                 pos += n;
@@ -230,11 +251,13 @@ internal sealed class DirectVideoSender : IDisposable
                     {
                         if (_subscribers.TryGetValue(key, out var sub)) sub.LastSeenMs = nowMs;
                         Interlocked.Exchange(ref _idrRequested, 1);
+                        Interlocked.Increment(ref _idrRequestsReceived);
                         break;
                     }
                     case DirectPacketType.Ping:
                     {
                         if (_subscribers.TryGetValue(key, out var sub)) sub.LastSeenMs = nowMs;
+                        Interlocked.Increment(ref _pingCount);
                         DirectProtocol.WriteHeader(pong, DirectPacketType.Pong, 0, DirectVideoCodec.H264, frameId, 0, 0, tsUs);
                         BinaryPrimitives.WriteInt32LittleEndian(pong.AsSpan(DirectProtocol.HeaderSize, 4), Volatile.Read(ref _avgEncodeUs));
                         try { _socket.SendTo(pong, 0, pong.Length, SocketFlags.None, ep); } catch { /* ignoré */ }
@@ -274,8 +297,26 @@ internal sealed class DirectVideoSender : IDisposable
         _targets = _subscribers.Values.Select(s => s.Address).ToArray();
     }
 
+    /// <summary>Notifie immédiatement les abonnés OBS que le direct est coupé (évite d'attendre le timeout).</summary>
+    public void SendStreamStopped()
+    {
+        var targets = _targets;
+        if (targets.Length == 0) return;
+        Span<byte> pkt = stackalloc byte[DirectProtocol.HeaderSize];
+        DirectProtocol.WriteHeader(pkt, DirectPacketType.StreamStopped, 0, DirectVideoCodec.H264, 0, 0, 0, 0);
+        for (int repeat = 0; repeat < 3; repeat++)
+        {
+            for (int t = 0; t < targets.Length; t++)
+            {
+                try { _socket.SendTo(pkt, SocketFlags.None, targets[t]); } catch { }
+            }
+            if (repeat < 2) Thread.Sleep(5);
+        }
+    }
+
     public void Dispose()
     {
+        try { SendStreamStopped(); } catch { }
         _running = false;
         try { _socket.Close(); } catch { /* ignoré */ }
         _rxThread.Join(500);

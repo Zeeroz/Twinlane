@@ -49,7 +49,7 @@ if ($zig -and (Test-Path $pluginSrc)) {
         -DSIO_UDP_CONNRESET=0x9800000C `
         (Join-Path $pluginSrc "mf_d3d11_decoder.cpp") `
         (Join-Path $pluginSrc "twinlane_source.cpp") `
-        -ld3d11 -ldxgi -lmfplat -lmfuuid -lole32 -lws2_32 `
+        -ld3d11 -ldxgi -lmfplat -lmfuuid -lole32 -lws2_32 -lgdi32 -luser32 `
         -o $pluginDll
     if ($LASTEXITCODE -ne 0) { throw "La compilation du plugin OBS a échoué." }
     Write-Host "OK -> $pluginDll ($([Math]::Round((Get-Item $pluginDll).Length / 1KB)) Ko)"

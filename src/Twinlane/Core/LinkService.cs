@@ -143,6 +143,8 @@ public sealed class LinkService : IDisposable
     }
 
     private int _tick;
+    private TimeSpan _lastStreamCpu;
+    private DateTime _lastStreamCpuAt = DateTime.UtcNow;
 
     private void Tick()
     {
@@ -153,6 +155,7 @@ public sealed class LinkService : IDisposable
             {
                 // VB-CABLE installé pendant que Twinlane tourne : on le prend dès qu'il apparaît.
                 if (_s.ReceiveMic && _micReceiver == null && _tick % 5 == 0) ApplyMicReceiver();
+                if (_s.DetailedLogs && _tick % 5 == 0) LogStreamPcTelemetry();
                 return;
             }
 
@@ -179,6 +182,32 @@ public sealed class LinkService : IDisposable
                 catch (Exception ex) { _micSenderError = ex.Message; Log.WarnThrottled("mic-sender", "Envoi du micro impossible : " + ex.Message, TimeSpan.FromMinutes(1)); }
             }
         }
+    }
+
+    private void LogStreamPcTelemetry()
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            double sec = Math.Max(0.5, (now - _lastStreamCpuAt).TotalSeconds);
+            _lastStreamCpuAt = now;
+            double cpuPct = 0;
+            long wsMb = 0;
+            int threads = 0;
+            using (var proc = System.Diagnostics.Process.GetCurrentProcess())
+            {
+                var cur = proc.TotalProcessorTime;
+                if (_lastStreamCpu != TimeSpan.Zero)
+                    cpuPct = (cur - _lastStreamCpu).TotalSeconds / (sec * Environment.ProcessorCount) * 100.0;
+                _lastStreamCpu = cur;
+                wsMb = proc.WorkingSet64 / (1024 * 1024);
+                threads = proc.Threads.Count;
+            }
+            var gamePeer = _discovery.Peers(PcRole.Game).FirstOrDefault();
+            string peerStr = gamePeer != null ? $"{gamePeer.Machine}@{gamePeer.Address} (live={gamePeer.StreamActive})" : "aucun";
+            Log.Info($"Télémétrie PC de stream {sec:0}s : pair={peerStr} | CPU {cpuPct:0.0}% | RAM {wsMb} Mo ({threads} thr) | audio : {FormatAudioTelemetry()}");
+        }
+        catch { /* ignoré */ }
     }
 
     private void StopMicSender()
@@ -268,6 +297,34 @@ public sealed class LinkService : IDisposable
     public string? PeerNameOf(System.Net.IPAddress? ip) => ip != null ? _discovery.NameOf(ip) : null;
     public double ReturnLatencyMs => _receiver is { Receiving: true } r ? r.LatencyMs : 0;
     public double MicLatencyMs => _micReceiver is { Receiving: true } m ? m.LatencyMs : 0;
+
+    /// <summary>Résumé diagnostique des flux audio réseau (latence, tampon, coupures, rattrapages).</summary>
+    public string FormatAudioTelemetry()
+    {
+        var parts = new System.Collections.Generic.List<string>(3);
+        var r = _receiver;
+        if (r != null)
+        {
+            parts.Add(r.Receiving
+                ? $"retour {r.LatencyMs:0.0} ms (buf {r.FillMs:0.0}/{r.BufferMs:0.0} ms, {r.Underruns} coup., {r.DriftSkips} dérives, {r.PacketsReceived} pkt)"
+                : "retour inactif");
+        }
+        var m = _micReceiver;
+        if (m != null)
+        {
+            parts.Add(m.Receiving
+                ? $"microRx {m.LatencyMs:0.0} ms (buf {m.FillMs:0.0}/{m.BufferMs:0.0} ms, {m.Underruns} coup., {m.DriftSkips} dérives)"
+                : "microRx inactif");
+        }
+        var s = _sender;
+        if (s != null)
+        {
+            parts.Add(s.Targets.Length > 0
+                ? $"partage→{string.Join(',', s.Targets)} (OBS exclu={s.ExcludesObs})"
+                : "partage en attente");
+        }
+        return parts.Count > 0 ? string.Join(" ; ", parts) : "aucun";
+    }
 
     /// <summary>Annonce ou retire le flux Direct GPU sur le réseau local (vu automatiquement par le plugin OBS).</summary>
     public void SetDirectStreamAnnouncement(bool active, string sourceName, int port)

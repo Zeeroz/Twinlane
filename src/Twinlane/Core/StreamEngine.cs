@@ -42,6 +42,14 @@ public sealed class StreamEngine : IDisposable
     private long _framesSent;
     private long _framesLate;
     private long _framesSkipped;
+    private long _resChanges;
+    private volatile bool _detailedLogs;
+
+    public bool DetailedLogs
+    {
+        get => _detailedLogs;
+        set => _detailedLogs = value;
+    }
 
     public long FramesSkipped => Interlocked.Read(ref _framesSkipped);
     public event Action<EngineState, string?>? StateChanged;
@@ -96,9 +104,11 @@ public sealed class StreamEngine : IDisposable
         _targetHeight = s.TargetHeight;
         _showCursor = s.ShowCursor;
         _gamePriority = s.GamePriority;
+        _detailedLogs = s.DetailedLogs;
         _framesSent = 0;
         _framesLate = 0;
         _framesSkipped = 0;
+        _resChanges = 0;
         EncoderName = null;
 
         var name = string.IsNullOrWhiteSpace(s.SourceName) ? "Twinlane" : s.SourceName.Trim();
@@ -168,7 +178,36 @@ public sealed class StreamEngine : IDisposable
         double next = sw.ElapsedTicks;
         int failures = 0;
         long lastSend = 0, keepAlive = Stopwatch.Frequency / 4;
-        long statsEvery = Stopwatch.Frequency * 60, nextStats = long.MaxValue, statSent = 0, statLate = 0, statSkipped = 0;
+        long nextStats = long.MaxValue;
+        long lastStatTick = 0;
+        long statSent = 0, statLate = 0, statSkipped = 0, statBytes = 0, statPkts = 0, statAudioPkts = 0, statIdr = 0, statKeys = 0, statRes = 0;
+        int statGc0 = GC.CollectionCount(0), statGc1 = GC.CollectionCount(1), statGc2 = GC.CollectionCount(2);
+        TimeSpan statCpu = TimeSpan.Zero;
+        try { using var p0 = Process.GetCurrentProcess(); statCpu = p0.TotalProcessorTime; } catch { }
+
+        // Tampons circulaires sans allocation (128 mesures) pour calculer moy / p95 / max de capture et d'encodage.
+        var capSamplesUs = new int[128];
+        var encSamplesUs = new int[128];
+        var sortScratch = new int[128];
+        int capCount = 0, encCount = 0;
+        long capSumUs = 0, encSumUs = 0;
+        int capMaxUs = 0, encMaxUs = 0;
+        long capTotalInWindow = 0, encTotalInWindow = 0;
+
+        static (double avg, double p95, double max) ComputeStats(long sumUs, long total, int maxUs, int[] ring, int ringCount, int[] scratch)
+        {
+            if (total <= 0) return (0, 0, 0);
+            int n = Math.Min(ringCount, ring.Length);
+            double p95 = 0;
+            if (n > 0)
+            {
+                Array.Copy(ring, scratch, n);
+                Array.Sort(scratch, 0, n);
+                int idx = Math.Min(n - 1, (int)Math.Ceiling(n * 0.95) - 1);
+                p95 = scratch[Math.Max(0, idx)] / 1000.0;
+            }
+            return (sumUs / (double)total / 1000.0, p95, maxUs / 1000.0);
+        }
 
         try
         {
@@ -196,6 +235,11 @@ public sealed class StreamEngine : IDisposable
                                 sender.ReportEncodeDurationUs(encodeUs);
                                 sender.SendEncodedFrame(annexB, isKey, hasConfig, negotiatedCodec, tsUs);
                                 Interlocked.Increment(ref _framesSent);
+                                encSamplesUs[encCount % encSamplesUs.Length] = encodeUs;
+                                encCount++;
+                                encTotalInWindow++;
+                                encSumUs += encodeUs;
+                                if (encodeUs > encMaxUs) encMaxUs = encodeUs;
                             });
                         negotiatedCodec = ActiveCodec = enc.Codec;
                         EncoderName = enc.EncoderName;
@@ -204,16 +248,66 @@ public sealed class StreamEngine : IDisposable
                         SetState(EngineState.Live, null);
                         Log.Info($"Direct GPU actif : {cap.SourceWidth}x{cap.SourceHeight} → {cap.OutputWidth}x{cap.OutputHeight}@{_fps}, " +
                                  $"{enc.EncoderName} ({enc.Codec}, {_directBitrateMbps} Mbps), priorité GPU {cap.GpuPriority}");
-                        nextStats = sw.ElapsedTicks + statsEvery;
+                        lastStatTick = sw.ElapsedTicks;
+                        nextStats = lastStatTick + Stopwatch.Frequency * (_detailedLogs ? 5 : 30);
                     }
 
-                    if (sw.ElapsedTicks >= nextStats)
+                    long statIntervalTicks = Stopwatch.Frequency * (_detailedLogs ? 5 : 30);
+                    if (sw.ElapsedTicks >= nextStats || sw.ElapsedTicks - lastStatTick >= statIntervalTicks)
                     {
-                        nextStats = sw.ElapsedTicks + statsEvery;
-                        long sent = FramesSent, late = FramesLate, skipped = FramesSkipped;
-                        Log.Info($"Bilan Direct 60 s : {(sent - statSent) / 60.0:0.0} i/s, encodage {AvgEncodeMs:0.0} ms, " +
-                                 $"{late - statLate} retard(s), {(skipped - statSkipped) / 60.0:0.0} i/s identiques, {Connections} récepteur(s)");
-                        statSent = sent; statLate = late; statSkipped = skipped;
+                        long nowTick = sw.ElapsedTicks;
+                        double sec = Math.Max(0.1, (nowTick - lastStatTick) / (double)Stopwatch.Frequency);
+                        lastStatTick = nowTick;
+                        nextStats = nowTick + statIntervalTicks;
+
+                        var snd = _directSender!;
+                        long sent = FramesSent, late = FramesLate, skipped = FramesSkipped, resChg = Interlocked.Read(ref _resChanges);
+                        long bytes = snd.BytesSent, pkts = snd.PacketsSent, apkts = snd.AudioPacketsSent;
+                        long idrs = snd.IdrRequestsReceived, keys = snd.KeyFramesSent;
+                        int maxFrameB = snd.ConsumeMaxFrameBytes();
+
+                        long dSent = sent - statSent, dLate = late - statLate, dSkip = skipped - statSkipped;
+                        long dBytes = bytes - statBytes, dPkts = pkts - statPkts, dApkts = apkts - statAudioPkts;
+                        long dIdr = idrs - statIdr, dKeys = keys - statKeys, dRes = resChg - statRes;
+
+                        if (dSent > 0 || _detailedLogs)
+                        {
+                            var capSt = ComputeStats(capSumUs, capTotalInWindow, capMaxUs, capSamplesUs, capCount, sortScratch);
+                            var encSt = ComputeStats(encSumUs, encTotalInWindow, encMaxUs, encSamplesUs, encCount, sortScratch);
+                            double mbps = (dBytes * 8.0) / (sec * 1e6);
+                            double avgFrameKb = dSent > 0 ? (dBytes / (double)dSent / 1024.0) : 0;
+
+                            double cpuPct = 0;
+                            long wsMb = 0, privMb = 0;
+                            int threads = 0;
+                            try
+                            {
+                                using var proc = Process.GetCurrentProcess();
+                                var curCpu = proc.TotalProcessorTime;
+                                cpuPct = (curCpu - statCpu).TotalSeconds / (sec * Environment.ProcessorCount) * 100.0;
+                                statCpu = curCpu;
+                                wsMb = proc.WorkingSet64 / (1024 * 1024);
+                                privMb = proc.PrivateMemorySize64 / (1024 * 1024);
+                                threads = proc.Threads.Count;
+                            }
+                            catch { }
+
+                            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+                            string audioInfo = App.Link?.FormatAudioTelemetry() ?? "n/a";
+                            string audioErr = AudioError != null ? $" | errAudio={AudioError}" : "";
+
+                            Log.Info($"Télémétrie Direct {sec:0}s : {dSent / sec:0.0}/{_fps} i/s ({dSkip / sec:0.0} ident., {dLate} ret., {dRes} resChg) | " +
+                                     $"cap {capSt.avg:0.00}/{capSt.p95:0.00}/{capSt.max:0.00} ms | " +
+                                     $"enc {encSt.avg:0.00}/{encSt.p95:0.00}/{encSt.max:0.00} ms | " +
+                                     $"réseau {mbps:0.0} Mb/s ({dPkts / sec:0} vPkt/s, {dApkts / sec:0} aPkt/s, trame moy {avgFrameKb:0} / max {maxFrameB / 1024} Ko, IDR {dKeys}/{dIdr}, {Connections} OBS) | " +
+                                     $"CPU {cpuPct:0.0}% | RAM {wsMb} Mo (priv {privMb}, {threads} thr, GC {g0 - statGc0}/{g1 - statGc1}/{g2 - statGc2}) | " +
+                                     $"audio : {audioInfo}{audioErr}");
+                            statGc0 = g0; statGc1 = g1; statGc2 = g2;
+                        }
+
+                        statSent = sent; statLate = late; statSkipped = skipped; statRes = resChg;
+                        statBytes = bytes; statPkts = pkts; statAudioPkts = apkts; statIdr = idrs; statKeys = keys;
+                        capCount = encCount = 0; capSumUs = encSumUs = 0; capMaxUs = encMaxUs = 0; capTotalInWindow = encTotalInWindow = 0;
                     }
 
                     // Veille complète quand aucun OBS n'est abonné : 0 % GPU / 0 % CPU.
@@ -233,8 +327,16 @@ public sealed class StreamEngine : IDisposable
                     bool needKeepAlive = sw.ElapsedTicks - lastSend >= keepAlive;
                     uint captureWaitMs = (uint)Math.Clamp(1000 / _fps / 2, 1, 8);
 
+                    long capT0 = sw.ElapsedTicks;
                     if (cap.CaptureNv12(captureWaitMs, forceProduce: needIdr || needKeepAlive, out var nv12, out _))
                     {
+                        int capUs = (int)((sw.ElapsedTicks - capT0) * 1_000_000L / Stopwatch.Frequency);
+                        capSamplesUs[capCount % capSamplesUs.Length] = capUs;
+                        capCount++;
+                        capTotalInWindow++;
+                        capSumUs += capUs;
+                        if (capUs > capMaxUs) capMaxUs = capUs;
+
                         long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
                         if (enc.EncodeTexture(nv12, tsUs, forceKeyFrame: needIdr))
                         {
@@ -259,6 +361,7 @@ public sealed class StreamEngine : IDisposable
                     // Réacquisition rapide à la volée (ex. changement de résolution 4:3 en jeu ou Alt-Tab) sans couper l'encodeur ni OBS.
                     if (cap != null && enc != null && cap.TryReacquireInPlace())
                     {
+                        Interlocked.Increment(ref _resChanges);
                         failures = 0;
                         next = sw.ElapsedTicks;
                         continue;

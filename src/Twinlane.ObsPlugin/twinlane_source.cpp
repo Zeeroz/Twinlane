@@ -30,8 +30,113 @@ constexpr const char *kPropHost = "host";
 constexpr const char *kPropManualIp = "manual_ip";
 constexpr const char *kPropManualPort = "manual_port";
 constexpr const char *kPropAudio = "audio_enabled";
+constexpr const char *kPropOfflineMode = "offline_mode";
 constexpr const char *kPropStatus = "status_info";
 constexpr const char *kPropRefresh = "refresh_btn";
+
+constexpr uint32_t kOfflineTexWidth = 1280;
+constexpr uint32_t kOfflineTexHeight = 720;
+
+// Génère une texture BGRA 1280x720 sobre (« Twinlane — Flux coupé / En attente du PC de jeu… »)
+// sur le thread graphique OBS, sans aucune dépendance externe (GDI DIBSection natif).
+gs_texture_t *createOfflineTexture() {
+    if (!g_obs.gs_texture_create) return nullptr;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = static_cast<LONG>(kOfflineTexWidth);
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(kOfflineTexHeight); // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = nullptr;
+    HDC screenDc = GetDC(nullptr);
+    HDC memDc = CreateCompatibleDC(screenDc);
+    HBITMAP bmp = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+    if (!memDc || !bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        if (memDc) DeleteDC(memDc);
+        return nullptr;
+    }
+
+    HGDIOBJ oldBmp = SelectObject(memDc, bmp);
+
+    // Fond sombre neutre #161618
+    RECT full{0, 0, static_cast<LONG>(kOfflineTexWidth), static_cast<LONG>(kOfflineTexHeight)};
+    HBRUSH bgBrush = CreateSolidBrush(RGB(22, 22, 24));
+    FillRect(memDc, &full, bgBrush);
+    DeleteObject(bgBrush);
+
+    // Carte centrale #222226 avec bordure #34343A
+    const int cw = 660, ch = 220;
+    const int cx = (static_cast<int>(kOfflineTexWidth) - cw) / 2;
+    const int cy = (static_cast<int>(kOfflineTexHeight) - ch) / 2;
+    HBRUSH cardBrush = CreateSolidBrush(RGB(34, 34, 38));
+    HPEN cardPen = CreatePen(PS_SOLID, 2, RGB(52, 52, 58));
+    HGDIOBJ oldBrush = SelectObject(memDc, cardBrush);
+    HGDIOBJ oldPen = SelectObject(memDc, cardPen);
+    RoundRect(memDc, cx, cy, cx + cw, cy + ch, 18, 18);
+    SelectObject(memDc, oldBrush);
+    SelectObject(memDc, oldPen);
+    DeleteObject(cardBrush);
+    DeleteObject(cardPen);
+
+    // Marque Twinlane (deux carrés entrelacés + point orange #FF6A3D)
+    const int iconX = cx + cw / 2 - 22;
+    const int iconY = cy + 32;
+    HPEN whitePen = CreatePen(PS_SOLID, 3, RGB(240, 240, 244));
+    HGDIOBJ prevBrush = SelectObject(memDc, GetStockObject(NULL_BRUSH));
+    HGDIOBJ prevPen = SelectObject(memDc, whitePen);
+    RoundRect(memDc, iconX + 14, iconY + 2, iconX + 38, iconY + 26, 6, 6);
+    RoundRect(memDc, iconX + 2, iconY + 14, iconX + 26, iconY + 38, 6, 6);
+    SelectObject(memDc, prevPen);
+    SelectObject(memDc, prevBrush);
+    DeleteObject(whitePen);
+
+    HBRUSH accentBrush = CreateSolidBrush(RGB(255, 106, 61));
+    RECT dot{iconX + 15, iconY + 15, iconX + 25, iconY + 25};
+    FillRect(memDc, &dot, accentBrush);
+    DeleteObject(accentBrush);
+
+    SetBkMode(memDc, TRANSPARENT);
+
+    HFONT titleFont = CreateFontW(-34, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                  ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    HGDIOBJ oldFont = SelectObject(memDc, titleFont);
+    SetTextColor(memDc, RGB(255, 255, 255));
+    RECT rTitle{cx + 24, cy + 86, cx + cw - 24, cy + 132};
+    DrawTextW(memDc, L"Twinlane — Flux coupé", -1, &rTitle, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    HFONT subFont = CreateFontW(-21, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    SelectObject(memDc, subFont);
+    SetTextColor(memDc, RGB(168, 168, 176));
+    RECT rSub{cx + 24, cy + 138, cx + cw - 24, cy + 178};
+    DrawTextW(memDc, L"En attente du PC de jeu… reprise automatique dès le retour du direct", -1, &rSub,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    SelectObject(memDc, oldFont);
+    DeleteObject(titleFont);
+    DeleteObject(subFont);
+    GdiFlush();
+
+    // GDI laisse le canal alpha à 0 sur les pixels dessinés : on force 0xFF pour GS_BGRA opaque.
+    auto *px = static_cast<uint8_t *>(bits);
+    const size_t count = static_cast<size_t>(kOfflineTexWidth) * kOfflineTexHeight;
+    for (size_t i = 0; i < count; ++i) px[i * 4 + 3] = 255;
+
+    const uint8_t *planes[1] = {px};
+    gs_texture_t *tex = g_obs.gs_texture_create(kOfflineTexWidth, kOfflineTexHeight, GS_BGRA, 1, planes, 0);
+
+    SelectObject(memDc, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(memDc);
+    return tex;
+}
 
 struct DiscoveredPeer {
     std::string instanceId;
@@ -150,11 +255,13 @@ struct TwinlaneSource {
     std::string manualIp = "127.0.0.1";
     int manualPort = kFlDefaultPort;
     bool audioEnabled = true;
+    std::string offlineMode = "card"; // "card" | "transparent" | "last_frame"
     std::atomic<bool> configDirty{false};
 
     // État partagé entre thread réseau/décodeur et thread graphique OBS
     std::mutex frameMutex;
     bool hasFrame = false;
+    bool streamLive = false;
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t gpuHandles[2] = {0, 0};
@@ -179,6 +286,7 @@ struct TwinlaneSource {
 
     // Ressources graphiques OBS (uniquement sur le thread graphique OBS)
     gs_texture_t *obsTex[2] = {nullptr, nullptr};
+    gs_texture_t *offlineTex = nullptr;
     uint32_t openedHandles[2] = {0, 0};
     uint64_t openedGeneration = 0;
 
@@ -208,6 +316,14 @@ struct TwinlaneSource {
             openedHandles[i] = 0;
         }
         openedGeneration = 0;
+    }
+
+    void destroyAllGraphics() {
+        destroyObsTextures();
+        if (offlineTex) {
+            g_obs.gs_texture_destroy(offlineTex);
+            offlineTex = nullptr;
+        }
     }
 
     std::string formatStatus() {
@@ -332,16 +448,58 @@ private:
         auto lastIdrReq = std::chrono::steady_clock::time_point{};
         auto lastRx = std::chrono::steady_clock::time_point{};
         auto fpsWindowStart = std::chrono::steady_clock::now();
+        auto telWindowStart = std::chrono::steady_clock::now();
         uint64_t fpsFrames = 0;
         uint32_t pingSeq = 0;
         uint64_t nextAudioTsNs = 0;
 
+        // Compteurs de télémétrie profonde (fenêtre de 10 s dans le journal OBS)
+        bool wasLive = false;
+        uint64_t telFrames = 0;
+        uint64_t telBytes = 0;
+        uint64_t telPackets = 0;
+        uint64_t telDrops = 0;
+        uint64_t telIdrReqs = 0;
+        uint64_t telAudioResyncs = 0;
+        uint64_t telReconnects = 0;
+        double telDecodeSumMs = 0.0;
+        double telDecodeMaxMs = 0.0;
+
+        auto markOffline = [&](const char *reason) {
+            bool changedLive = false;
+            {
+                std::lock_guard<std::mutex> lk(frameMutex);
+                if (streamLive) {
+                    streamLive = false;
+                    changedLive = true;
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(statMutex);
+                connected = false;
+                fps = 0.0;
+            }
+            if (wasLive || changedLive || curFrameId != 0) {
+                g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Flux hors ligne (%s) — réinitialisation du décodeur pour reprise instantanée.", reason);
+            }
+            wasLive = false;
+            curFrameId = 0;
+            curChunkCount = 0;
+            curReceived = 0;
+            curMaxSize = 0;
+            needKeyFrame = true;
+            nextAudioTsNs = 0;
+            decoder.reset();
+        };
+
         while (running.load()) {
             auto now = std::chrono::steady_clock::now();
 
-            // Abonnement + ping toutes les 1 s (ou immédiatement après un changement de réglage)
+            // Abonnement toutes les 500 ms hors ligne (reprise quasi instantanée dès que le PC de jeu relance),
+            // ou toutes les 1000 ms une fois connecté.
+            int subPeriodMs = wasLive ? 1000 : 500;
             if (configDirty.exchange(false) ||
-                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= 1000) {
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= subPeriodMs) {
                 lastSub = now;
                 sockaddr_in nextAddr{};
                 std::string nextLabel;
@@ -351,6 +509,7 @@ private:
                                    nextAddr.sin_port != targetAddr.sin_port;
                     if (changed && hasTarget) {
                         sendControl(s, targetAddr, FlPacketType::Unsubscribe);
+                        markOffline("changement de PC cible");
                     }
                     targetAddr = nextAddr;
                     targetLabel = nextLabel;
@@ -358,6 +517,7 @@ private:
                     sendControl(s, targetAddr, FlPacketType::Subscribe);
                     if (changed) needKeyFrame = true;
                 } else {
+                    if (hasTarget) markOffline("aucun PC cible détecté");
                     hasTarget = false;
                 }
             }
@@ -368,10 +528,42 @@ private:
                 sendControl(s, targetAddr, FlPacketType::Ping, ++pingSeq, nowUs);
             }
 
-            if (lastRx.time_since_epoch().count() != 0 &&
-                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastRx).count() > 3000) {
-                std::lock_guard<std::mutex> lk(statMutex);
-                connected = false;
+            // Timeout rapide (1,5 s sans paquet) -> passe proprement hors ligne et réinitialise frameId/décodeur.
+            if (wasLive && lastRx.time_since_epoch().count() != 0 &&
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastRx).count() > 1500) {
+                markOffline("timeout 1,5 s");
+            }
+
+            // Bilan télémétrie profonde toutes les 10 s quand le flux est actif.
+            auto telMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - telWindowStart).count();
+            if (telMs >= 10000) {
+                double sec = telMs / 1000.0;
+                if (telFrames > 0 || telDrops > 0 || telReconnects > 0) {
+                    uint32_t sw = 0, sh = 0;
+                    double enc = 0.0, lan = 0.0;
+                    FlVideoCodec c = FlVideoCodec::H264;
+                    bool zc = false, hw = false;
+                    {
+                        std::lock_guard<std::mutex> lk(statMutex);
+                        sw = statWidth; sh = statHeight; enc = encodeMs; lan = netMs;
+                        c = lastCodec; zc = zeroCopy; hw = hwAccel;
+                    }
+                    double decAvg = telFrames > 0 ? (telDecodeSumMs / telFrames) : 0.0;
+                    double rxMbps = (telBytes * 8.0) / (sec * 1e6);
+                    g_obs.blog(OBS_LOG_INFO,
+                               "[twinlane-obs] Télémétrie %.0fs : %ux%u %.1f fps (%s %s) | déc moy %.2f ms (max %.2f ms) | enc %.2f ms | LAN %.2f ms | %.1f Mb/s (%.0f pkt/s) | pertes %llu | idr %llu | resyncAudio %llu | reconnexions %llu",
+                               sec, sw, sh, telFrames / sec,
+                               c == FlVideoCodec::Av1 ? "AV1" : (c == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
+                               zc ? "Zero-Copy" : (hw ? "D3D11VA" : "CPU"),
+                               decAvg, telDecodeMaxMs, enc, lan, rxMbps, telPackets / sec,
+                               static_cast<unsigned long long>(telDrops),
+                               static_cast<unsigned long long>(telIdrReqs),
+                               static_cast<unsigned long long>(telAudioResyncs),
+                               static_cast<unsigned long long>(telReconnects));
+                }
+                telWindowStart = now;
+                telFrames = telBytes = telPackets = telDrops = telIdrReqs = telAudioResyncs = telReconnects = 0;
+                telDecodeSumMs = telDecodeMaxMs = 0.0;
             }
 
             sockaddr_in from{};
@@ -384,11 +576,20 @@ private:
             std::memcpy(&hdr, pktBuf.data(), sizeof(hdr));
             if (hdr.magic != kFlMagic) continue;
 
-            lastRx = std::chrono::steady_clock::now();
+            telPackets++;
+            telBytes += static_cast<uint64_t>(n);
+
             const uint8_t *payload = pktBuf.data() + sizeof(FlPacketHeader);
             size_t payloadLen = static_cast<size_t>(n) - sizeof(FlPacketHeader);
 
             auto ptype = static_cast<FlPacketType>(hdr.type);
+            if (ptype == FlPacketType::StreamStopped) {
+                markOffline("arrêt annoncé par le PC de jeu");
+                continue;
+            }
+
+            lastRx = std::chrono::steady_clock::now();
+
             if (ptype == FlPacketType::Pong) {
                 int64_t nowUs = std::chrono::duration_cast<std::chrono::microseconds>(lastRx.time_since_epoch()).count();
                 double rttMs = static_cast<double>(nowUs - hdr.timestampUs) / 1000.0;
@@ -416,10 +617,12 @@ private:
                     uint64_t blockNs = static_cast<uint64_t>(hdr.chunkIdx) * 1000000000ULL / 48000ULL;
                     // Horloge audio monotone lissée : évite les micro-craquements dus à la gigue UDP,
                     // tout en se recalant si l'écart dépasse 40 ms.
-                    if (nextAudioTsNs == 0 ||
-                        (nowNs > nextAudioTsNs && nowNs - nextAudioTsNs > 40000000ULL) ||
-                        (nextAudioTsNs > nowNs && nextAudioTsNs - nowNs > 40000000ULL)) {
+                    if (nextAudioTsNs == 0) {
                         nextAudioTsNs = nowNs;
+                    } else if ((nowNs > nextAudioTsNs && nowNs - nextAudioTsNs > 40000000ULL) ||
+                               (nextAudioTsNs > nowNs && nextAudioTsNs - nowNs > 40000000ULL)) {
+                        nextAudioTsNs = nowNs;
+                        telAudioResyncs++;
                     }
                     obs_source_audio audio{};
                     audio.data[0] = payload;
@@ -439,9 +642,25 @@ private:
 
             // Nouveau numéro d'image : réinitialise le tampon de réassemblage
             if (hdr.frameId != curFrameId) {
-                // Ignore les paquets d'une ancienne image arrivés en retard
-                if (curFrameId != 0 && static_cast<int32_t>(hdr.frameId - curFrameId) < 0)
-                    continue;
+                int32_t delta = static_cast<int32_t>(hdr.frameId - curFrameId);
+                if (curFrameId != 0 && delta < 0) {
+                    // Si le PC de jeu a coupé et relancé rapidement (< 1,5 s), son compteur repart à 1 avec une IDR.
+                    bool looksLikeNewSession = ((hdr.flags & kFlFlagKeyFrame) != 0) && (hdr.frameId <= 16 || delta < -30);
+                    if (looksLikeNewSession) {
+                        g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Nouvelle session détectée (frameId %u -> %u) : reprise immédiate.",
+                                   curFrameId, hdr.frameId);
+                        curFrameId = 0;
+                        curChunkCount = 0;
+                        curReceived = 0;
+                        needKeyFrame = true;
+                        nextAudioTsNs = 0;
+                        decoder.reset();
+                        telReconnects++;
+                    } else {
+                        // Paquet tardif d'une ancienne image : ignoré.
+                        continue;
+                    }
+                }
 
                 if (curChunkCount > 0 && curReceived < curChunkCount) {
                     // Trame précédente incomplète (paquet perdu) : demande une IDR immédiatement
@@ -449,9 +668,11 @@ private:
                         std::lock_guard<std::mutex> lk(statMutex);
                         framesDropped++;
                     }
+                    telDrops++;
                     needKeyFrame = true;
                     if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
                         lastIdrReq = lastRx;
+                        telIdrReqs++;
                         sendControl(s, targetAddr, FlPacketType::IdrRequest);
                     }
                 }
@@ -484,6 +705,7 @@ private:
                 if (needKeyFrame && !isKey) {
                     if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
                         lastIdrReq = lastRx;
+                        telIdrReqs++;
                         sendControl(s, targetAddr, FlPacketType::IdrRequest);
                     }
                     continue;
@@ -492,6 +714,14 @@ private:
                 DecodedGpuFrame gf{};
                 if (decoder.decodeFrame(frameBuf.data(), curMaxSize, curCodec, curTsUs, gf)) {
                     needKeyFrame = false;
+                    if (!wasLive) {
+                        wasLive = true;
+                        telReconnects++;
+                        g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Flux en direct reçu de %s (%ux%u, %s, %s).",
+                                   targetLabel.c_str(), gf.width, gf.height,
+                                   curCodec == FlVideoCodec::Av1 ? "AV1" : (curCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
+                                   gf.zeroCopy ? "D3D11VA Zero-Copy" : (gf.hardwareAccelerated ? "D3D11VA" : "CPU"));
+                    }
                     {
                         std::lock_guard<std::mutex> lk(frameMutex);
                         uint32_t slot = gf.slotIndex & 1u;
@@ -501,7 +731,13 @@ private:
                         height = gf.height;
                         generation = gf.generation;
                         hasFrame = true;
+                        streamLive = true;
                     }
+
+                    double dms = gf.decodeUs / 1000.0;
+                    telFrames++;
+                    telDecodeSumMs += dms;
+                    if (dms > telDecodeMaxMs) telDecodeMaxMs = dms;
 
                     fpsFrames++;
                     auto tNow = std::chrono::steady_clock::now();
@@ -515,7 +751,6 @@ private:
                     hwAccel = gf.hardwareAccelerated;
                     zeroCopy = gf.zeroCopy;
                     framesDecoded++;
-                    double dms = gf.decodeUs / 1000.0;
                     decodeMs = decodeMs == 0.0 ? dms : (decodeMs * 0.8 + dms * 0.2);
                     if (dt >= 0.5) {
                         fps = fpsFrames / dt;
@@ -526,6 +761,7 @@ private:
                     needKeyFrame = true;
                     if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 200) {
                         lastIdrReq = lastRx;
+                        telIdrReqs++;
                         sendControl(s, targetAddr, FlPacketType::IdrRequest);
                     }
                 }
@@ -551,6 +787,7 @@ void fl_get_defaults(obs_data_t *settings) {
     g_obs.obs_data_set_default_string(settings, kPropManualIp, "127.0.0.1");
     g_obs.obs_data_set_default_int(settings, kPropManualPort, kFlDefaultPort);
     g_obs.obs_data_set_default_bool(settings, kPropAudio, true);
+    g_obs.obs_data_set_default_string(settings, kPropOfflineMode, "card");
 }
 
 void fl_update(void *data, obs_data_t *settings) {
@@ -559,11 +796,13 @@ void fl_update(void *data, obs_data_t *settings) {
         std::lock_guard<std::mutex> lk(src->cfgMutex);
         const char *h = g_obs.obs_data_get_string(settings, kPropHost);
         const char *ip = g_obs.obs_data_get_string(settings, kPropManualIp);
+        const char *om = g_obs.obs_data_get_string(settings, kPropOfflineMode);
         src->hostChoice = (h && *h) ? h : "auto";
         src->manualIp = (ip && *ip) ? ip : "127.0.0.1";
         src->manualPort = static_cast<int>(g_obs.obs_data_get_int(settings, kPropManualPort));
         if (src->manualPort <= 0 || src->manualPort > 65535) src->manualPort = kFlDefaultPort;
         src->audioEnabled = g_obs.obs_data_get_bool(settings, kPropAudio);
+        src->offlineMode = (om && *om) ? om : "card";
     }
     src->configDirty.store(true);
 }
@@ -580,7 +819,7 @@ void fl_destroy(void *data) {
     auto *src = static_cast<TwinlaneSource *>(data);
     src->stop();
     g_obs.obs_enter_graphics();
-    src->destroyObsTextures();
+    src->destroyAllGraphics();
     g_obs.obs_leave_graphics();
     delete src;
 }
@@ -588,13 +827,13 @@ void fl_destroy(void *data) {
 uint32_t fl_get_width(void *data) {
     auto *src = static_cast<TwinlaneSource *>(data);
     std::lock_guard<std::mutex> lk(src->frameMutex);
-    return src->width;
+    return src->width > 0 ? src->width : kOfflineTexWidth;
 }
 
 uint32_t fl_get_height(void *data) {
     auto *src = static_cast<TwinlaneSource *>(data);
     std::lock_guard<std::mutex> lk(src->frameMutex);
-    return src->height;
+    return src->height > 0 ? src->height : kOfflineTexHeight;
 }
 
 void fl_video_render(void *data, gs_effect_t *effect) {
@@ -604,16 +843,37 @@ void fl_video_render(void *data, gs_effect_t *effect) {
     uint32_t slot = 0;
     uint32_t w = 0, h = 0;
     uint64_t gen = 0;
+    bool live = false;
+    bool hasF = false;
     {
         std::lock_guard<std::mutex> lk(src->frameMutex);
-        if (!src->hasFrame) return;
+        hasF = src->hasFrame;
+        live = src->streamLive;
         slot = src->activeSlot & 1u;
         handle = src->gpuHandles[slot];
-        w = src->width;
-        h = src->height;
+        w = src->width > 0 ? src->width : kOfflineTexWidth;
+        h = src->height > 0 ? src->height : kOfflineTexHeight;
         gen = src->generation;
     }
-    if (handle == 0 || w == 0 || h == 0) return;
+
+    if (!live) {
+        std::string mode;
+        {
+            std::lock_guard<std::mutex> lk(src->cfgMutex);
+            mode = src->offlineMode;
+        }
+        if (mode == "transparent") return;
+        if (mode != "last_frame" || !hasF) {
+            if (!src->offlineTex) src->offlineTex = createOfflineTexture();
+            if (!src->offlineTex) return;
+            gs_eparam_t *image = g_obs.gs_effect_get_param_by_name(effect, "image");
+            g_obs.gs_effect_set_texture(image, src->offlineTex);
+            g_obs.gs_draw_sprite(src->offlineTex, 0, w, h);
+            return;
+        }
+    }
+
+    if (!hasF || handle == 0 || w == 0 || h == 0) return;
 
     if (src->openedGeneration != gen) {
         src->destroyObsTextures();
@@ -692,6 +952,11 @@ obs_properties_t *fl_get_properties(void *data) {
     g_obs.obs_properties_add_text(props, kPropManualIp, "Adresse IP", OBS_TEXT_DEFAULT);
     g_obs.obs_properties_add_int(props, kPropManualPort, "Port UDP", 1024, 65535, 1);
     g_obs.obs_properties_add_bool(props, kPropAudio, "Recevoir l'audio du jeu");
+    obs_property_t *offMode = g_obs.obs_properties_add_list(props, kPropOfflineMode, "Quand le flux est coupé",
+                                                            OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    g_obs.obs_property_list_add_string(offMode, "Afficher l'écran « Flux coupé »", "card");
+    g_obs.obs_property_list_add_string(offMode, "Écran noir / transparent", "transparent");
+    g_obs.obs_property_list_add_string(offMode, "Garder la dernière image", "last_frame");
     if (g_obs.obs_properties_add_button2) {
         g_obs.obs_properties_add_button2(props, kPropRefresh, "Actualiser les PC / latence", onRefreshClicked, src);
     } else {

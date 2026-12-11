@@ -1,5 +1,14 @@
 # Journal des modifications
 
+## 0.1.0-preview.6
+
+- **Plugin OBS — reconnexion instantanée & écran « Flux coupé »** :
+  - Correction du blocage d’image lorsqu’on coupe puis relance le direct sur le PC de jeu (notification `StreamStopped`, détection automatique du redémarrage de `frameId`, réinitialisation propre du décodeur D3D11VA et réabonnement rapide toutes les 500 ms).
+  - Affichage d’un écran propre **« Twinlane — Flux coupé »** dans la source OBS quand le direct est arrêté (configurable dans les propriétés OBS : écran *Flux coupé*, *Noir / transparent* ou *Garder la dernière image*), en conservant la résolution de scène.
+- **Télémétrie et journaux approfondis (Twinlane + OBS)** :
+  - Option **Journal détaillé** dans **Réglages → Dépannage** : mesures toutes les 5 s (FPS réel/cible, capture DXGI moy/p95/max, encodage NVENC moy/p95/max, débit UDP, paquets vidéo/audio, taille max des trames, IDR, CPU %, RAM, threads, GC, latence/tampon/coupures/dérives audio).
+  - Télémétrie périodique côté plugin OBS (FPS décodé, décodage D3D11VA moy/max, latence LAN, débit reçu, pertes, demandes IDR, recalages audio et reconnexions).
+
 ## 0.1.0-preview.5
 
 - **Découverte réseau multi-interface** : chaque balise UDP `47810` est désormais émise depuis un socket lié à chaque carte réseau IPv4 active (broadcast de sous-réseau + `255.255.255.255`), ce qui fiabilise la détection avec un VPN, un câble Ethernet direct ou plusieurs cartes réseau. Option `SO_BROADCAST` ajoutée côté plugin OBS.

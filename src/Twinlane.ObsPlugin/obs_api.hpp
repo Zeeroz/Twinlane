@@ -82,6 +82,15 @@ enum gs_color_space : int {
     GS_CS_709_SCRGB = 3,
 };
 
+enum gs_color_format : int {
+    GS_UNKNOWN = 0,
+    GS_A8 = 1,
+    GS_R8 = 2,
+    GS_RGBA = 3,
+    GS_BGRX = 4,
+    GS_BGRA = 5,
+};
+
 struct obs_module_t;
 struct obs_source_t;
 struct obs_data_t;
@@ -177,6 +186,7 @@ struct ObsApi {
     void (*obs_enter_graphics)(void);
     void (*obs_leave_graphics)(void);
 
+    gs_texture_t *(*gs_texture_create)(uint32_t width, uint32_t height, enum gs_color_format color_format, uint32_t levels, const uint8_t **data, uint32_t flags);
     gs_texture_t *(*gs_texture_open_shared)(uint32_t handle);
     void (*gs_texture_destroy)(gs_texture_t *tex);
     gs_eparam_t *(*gs_effect_get_param_by_name)(const gs_effect_t *effect, const char *name);
@@ -221,6 +231,7 @@ struct ObsApi {
         ok &= sym(obs_source_output_audio, "obs_source_output_audio");
         ok &= sym(obs_enter_graphics, "obs_enter_graphics");
         ok &= sym(obs_leave_graphics, "obs_leave_graphics");
+        sym(gs_texture_create, "gs_texture_create");
         ok &= sym(gs_texture_open_shared, "gs_texture_open_shared");
         ok &= sym(gs_texture_destroy, "gs_texture_destroy");
         ok &= sym(gs_effect_get_param_by_name, "gs_effect_get_param_by_name");

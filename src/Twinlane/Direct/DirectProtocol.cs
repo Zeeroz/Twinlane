@@ -20,6 +20,7 @@ internal enum DirectPacketType : byte
     Subscribe = 5,
     Unsubscribe = 6,
     AudioMicPcm16 = 7,
+    StreamStopped = 8,
 }
 
 [Flags]

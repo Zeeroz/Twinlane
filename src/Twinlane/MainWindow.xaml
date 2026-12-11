@@ -792,7 +792,7 @@
                         <!-- Groupe Dépannage -->
                         <StackPanel>
                             <TextBlock Style="{StaticResource SettingsGroupTitle}" Text="{l:Tr 'Dépannage', 'Troubleshooting'}" />
-                            <Border Style="{StaticResource SettingsRowSingle}">
+                            <Border Style="{StaticResource SettingsRowTop}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -801,13 +801,35 @@
                                     <TextBlock Grid.Column="0" VerticalAlignment="Center" Style="{StaticResource SettingsRowLabel}"
                                                Text="{l:Tr 'Réseau et journaux', 'Network and logs'}" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="FirewallButton" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                        <Button x:Name="FirewallButton" Style="{StaticResource SecondaryActionButton}" Height="28" Padding="10,0"
                                                 ToolTip="{l:Tr 'Autoriser les ports UDP 47810–47812 et 47816 dans le pare-feu Windows (réseaux privés et publics)', 'Allow UDP ports 47810–47812 and 47816 in Windows Firewall (Private and Public networks)'}"
                                                 Content="{l:Tr 'Pare-feu', 'Firewall'}" Click="Firewall_Click" />
-                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="28" Padding="10,0"
                                                 Content="{l:Tr 'Journaux', 'Logs'}" Click="OpenLogs_Click" />
-                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="28" Padding="10,0"
                                                 Content="{l:Tr 'Actualiser', 'Refresh'}" Click="RefreshDisplays_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource SettingsRowBottom}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Journal détaillé', 'Detailed telemetry'}" />
+                                        <TextBlock Style="{StaticResource SettingsRowSub}" Text="{l:Tr 'Mesures CPU, GPU, réseau et audio toutes les 5 s', 'Log CPU, GPU, network and audio metrics every 5 s'}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DetailedLogsStateText" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                   FontSize="12.5" Foreground="{DynamicResource MutedText}"
+                                                   Text="{l:Tr 'Désactivé', 'Off'}" />
+                                        <ui:ToggleSwitch x:Name="DetailedLogsSwitch" VerticalAlignment="Center"
+                                                         FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                         AutomationProperties.Name="{l:Tr 'Journal détaillé', 'Detailed telemetry'}"
+                                                         Click="Options_Toggled" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -924,7 +946,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.5" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.6" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

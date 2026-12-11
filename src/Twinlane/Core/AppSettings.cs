@@ -73,6 +73,8 @@ public sealed class AppSettings
     public bool AutoStartStream { get; set; }
     public bool StartMinimized { get; set; }
     public bool CloseToTray { get; set; } = true;
+    /// <summary>Journalisation diagnostique approfondie (télémétrie CPU/GPU/réseau/audio toutes les 5 s).</summary>
+    public bool DetailedLogs { get; set; }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 

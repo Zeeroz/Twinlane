@@ -17,6 +17,7 @@ enum class FlPacketType : uint8_t {
     Subscribe = 5,
     Unsubscribe = 6,
     AudioMicPcm16 = 7,
+    StreamStopped = 8,
 };
 
 enum class FlVideoCodec : uint8_t {
