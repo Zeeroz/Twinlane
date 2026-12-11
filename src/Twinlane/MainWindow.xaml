@@ -833,7 +833,7 @@
                                                Text="{l:Tr 'Réseau et journaux', 'Network and logs'}" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button x:Name="FirewallButton" Style="{StaticResource SecondaryActionButton}" Height="28" Padding="10,0"
-                                                ToolTip="{l:Tr 'Autoriser les ports UDP 47810–47812 et 47816 dans le pare-feu Windows (réseaux privés et publics)', 'Allow UDP ports 47810–47812 and 47816 in Windows Firewall (Private and Public networks)'}"
+                                                ToolTip="{l:Tr 'Autoriser les ports UDP 47810–47813 et 47816 dans le pare-feu Windows (réseaux privés et publics)', 'Allow UDP ports 47810–47813 and 47816 in Windows Firewall (Private and Public networks)'}"
                                                 Content="{l:Tr 'Pare-feu', 'Firewall'}" Click="Firewall_Click" />
                                         <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="28" Padding="10,0"
                                                 Content="{l:Tr 'Journaux', 'Logs'}" Click="OpenLogs_Click" />
@@ -946,7 +946,7 @@
                             </StackPanel>
 
                             <StackPanel x:Name="StreamAudioSettings" Visibility="Collapsed">
-                                <Border Style="{StaticResource SettingsRowSingle}">
+                                <Border Style="{StaticResource SettingsRowTop}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -963,6 +963,24 @@
                                                   AutomationProperties.Name="{l:Tr 'Sortie du micro joueur', 'Player mic output'}" />
                                     </Grid>
                                 </Border>
+                                <Border Style="{StaticResource SettingsRowBottom}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="170" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{l:Tr 'Son du jeu vers Discord', 'Game audio to Discord'}" />
+                                            <TextBlock x:Name="GameAudioOutputSub" Style="{StaticResource SettingsRowSub}"
+                                                       Text="{l:Tr 'Câble virtuel (ex. Hi-Fi Cable) · sans OBS', 'Virtual cable (e.g. Hi-Fi Cable) · no OBS'}" />
+                                        </StackPanel>
+                                        <ComboBox x:Name="GameAudioOutputCombo" Grid.Column="2" VerticalAlignment="Center"
+                                                  FocusVisualStyle="{StaticResource KeyboardFocusStyle}"
+                                                  SelectionChanged="GameAudioOutput_Changed"
+                                                  AutomationProperties.Name="{l:Tr 'Son du jeu vers Discord', 'Game audio to Discord'}" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </StackPanel>
 
@@ -977,7 +995,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.9" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.10" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

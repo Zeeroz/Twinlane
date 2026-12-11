@@ -31,11 +31,18 @@ public sealed class LinkService : IDisposable
     private MicLinkSender? _micSender;
     private string? _micSenderError;
     private int _micIdleTicks;
+    private readonly System.Net.Sockets.Socket _gameAudioTx = new(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp);
+    private readonly byte[] _gameAudioPacket = new byte[AudioPacket.Size];
+    private readonly object _gameAudioTxGate = new();
+    private volatile System.Net.SocketAddress[] _gameAudioTargets = Array.Empty<System.Net.SocketAddress>();
+    private uint _gameAudioSeq;
 
     // PC de stream
     private AudioLinkSender? _sender;
     private AudioLinkReceiver? _micReceiver;
     private string? _micReceiverDevice;
+    private AudioLinkReceiver? _gameAudioReceiver;
+    private string? _gameAudioReceiverDevice;
     private bool _vbCableMissing;
 
     public PcRole Role => _discovery.Role;
@@ -68,6 +75,7 @@ public sealed class LinkService : IDisposable
                 ApplyReturn();
                 ApplyShare();
                 ApplyMicReceiver();
+                ApplyGameAudioReceiver();
                 if (s.Role != PcRole.Game || !s.ForwardMic) StopMicSender();
             }
         }).Wait();
@@ -100,7 +108,7 @@ public sealed class LinkService : IDisposable
         }
         else if (_sender == null)
         {
-            _sender = new AudioLinkSender(_discovery) { ExcludeSelf = _micReceiver != null };
+            _sender = new AudioLinkSender(_discovery) { ExcludeSelf = _micReceiver != null || _gameAudioReceiver != null };
             Log.Info("Partage du son de ce PC démarré");
             _sender.Start();
         }
@@ -133,7 +141,50 @@ public sealed class LinkService : IDisposable
         if (_micReceiver != null) _micReceiver.Volume = (float)_s.MicLinkVolume;
 
         _discovery.WantsMic = _micReceiver != null;
-        if (_sender != null) _sender.ExcludeSelf = _micReceiver != null;
+        if (_sender != null) _sender.ExcludeSelf = _micReceiver != null || _gameAudioReceiver != null;
+    }
+
+    private void ApplyGameAudioReceiver()
+    {
+        bool want = _s.Role == PcRole.Stream && !string.IsNullOrEmpty(_s.GameAudioOutputDeviceId);
+        if (!want || _gameAudioReceiverDevice != _s.GameAudioOutputDeviceId)
+        {
+            _gameAudioReceiver?.Dispose();
+            _gameAudioReceiver = null;
+            _gameAudioReceiverDevice = null;
+        }
+        if (want && _gameAudioReceiver == null)
+        {
+            var device = AudioDevices.ResolveExact(_s.GameAudioOutputDeviceId, capture: false);
+            if (device != null)
+            {
+                _gameAudioReceiver = new AudioLinkReceiver(LinkDiscovery.GameAudioPort, device, "Twinlane son du jeu → Discord");
+                _gameAudioReceiverDevice = _s.GameAudioOutputDeviceId;
+                Log.Info($"Son du jeu → câble virtuel : lecture dans « {device.FriendlyName} »" + (_gameAudioReceiver.Error != null ? " ; erreur " + _gameAudioReceiver.Error : ""));
+            }
+            else
+            {
+                Log.WarnThrottled("game-audio-rx", "Son du jeu → câble virtuel : sortie sélectionnée introuvable", TimeSpan.FromMinutes(1));
+            }
+        }
+        _discovery.WantsGameAudio = _gameAudioReceiver != null;
+        if (_sender != null) _sender.ExcludeSelf = _micReceiver != null || _gameAudioReceiver != null;
+    }
+
+    public bool HasGameAudioTargets => _gameAudioTargets.Length > 0;
+
+    /// <summary>PC de jeu : envoie un bloc de 5 ms du son du jeu pur (sans micro) aux PC de stream qui le demandent pour Discord.</summary>
+    public void SendGameAudioBlock(ReadOnlySpan<float> left, ReadOnlySpan<float> right, int frames)
+    {
+        var targets = _gameAudioTargets;
+        if (targets.Length == 0 || frames != AudioPacket.Frames) return;
+        lock (_gameAudioTxGate)
+        {
+            AudioPacket.WriteHeader(_gameAudioPacket, unchecked(++_gameAudioSeq), frames);
+            for (int i = 0; i < frames; i++)
+                AudioPacket.WriteFrame(_gameAudioPacket, i, left[i], right[i]);
+            AudioPacket.Send(_gameAudioTx, _gameAudioPacket, targets);
+        }
     }
 
     /// <summary>Après installation de VB-CABLE : le prendre tout de suite.</summary>
@@ -153,11 +204,17 @@ public sealed class LinkService : IDisposable
             _tick++;
             if (_s.Role == PcRole.Stream)
             {
-                // VB-CABLE installé pendant que Twinlane tourne : on le prend dès qu'il apparaît.
+                // VB-CABLE / câble virtuel installé ou rebranché pendant que Twinlane tourne.
                 if (_s.ReceiveMic && _micReceiver == null && _tick % 5 == 0) ApplyMicReceiver();
+                if (!string.IsNullOrEmpty(_s.GameAudioOutputDeviceId) && _gameAudioReceiver == null && _tick % 5 == 0) ApplyGameAudioReceiver();
                 if (_s.DetailedLogs && _tick % 5 == 0) LogStreamPcTelemetry();
                 return;
             }
+
+            // PC de jeu : met à jour la liste des PC de stream qui demandent le son du jeu (câble virtuel Discord).
+            _gameAudioTargets = AudioPacket.Targets(
+                _discovery.Peers(PcRole.Stream).Where(p => p.WantsGameAudio),
+                LinkDiscovery.GameAudioPort);
 
             bool wanted = _s.Role == PcRole.Game && _s.ForwardMic
                           && _discovery.Peers(PcRole.Stream).Any(p => p.WantsMic);
@@ -316,6 +373,13 @@ public sealed class LinkService : IDisposable
                 ? $"microRx {m.LatencyMs:0.0} ms (buf {m.FillMs:0.0}/{m.BufferMs:0.0} ms, {m.Underruns} coup., {m.DriftSkips} dérives)"
                 : "microRx inactif");
         }
+        var g = _gameAudioReceiver;
+        if (g != null)
+        {
+            parts.Add(g.Receiving
+                ? $"jeuRx {g.LatencyMs:0.0} ms (buf {g.FillMs:0.0}/{g.BufferMs:0.0} ms, {g.Underruns} coup.)"
+                : "jeuRx inactif");
+        }
         var s = _sender;
         if (s != null)
         {
@@ -341,9 +405,11 @@ public sealed class LinkService : IDisposable
         {
             StopMicSender();
             _micReceiver?.Dispose();
+            _gameAudioReceiver?.Dispose();
             _sender?.Dispose();
             _receiver?.Dispose();
         }
+        _gameAudioTx.Dispose();
         _discovery.Dispose();
     }
 }

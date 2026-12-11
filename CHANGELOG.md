@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.1.0-preview.10
+
+- **Son du jeu vers un câble audio virtuel pour Discord (PC de stream)** :
+  - Nouvelle option **Son du jeu vers Discord** dans **Réglages → Périphériques audio** (PC de stream) : permet de router le son pur du PC de jeu (48 kHz stéréo, blocs de 5 ms, **sans le micro** pour éviter tout écho) vers un câble virtuel (ex. **VB-Audio Hi-Fi Cable**, **VoiceMeeter** ou **VB-CABLE**) afin d’avoir image (`Twinlane Camera`) + son du jeu dans le partage d’écran Discord sans ouvrir OBS.
+  - Détecte et prévient automatiquement si le même câble est sélectionné à la fois pour le micro du joueur et pour le son du jeu.
+  - Port UDP dédié `47813` ajouté au bouton **Pare-feu** en 1 clic (`47810–47813` et `47816`).
+
 ## 0.1.0-preview.9
 
 - **Correction (Twinlane Camera)** :

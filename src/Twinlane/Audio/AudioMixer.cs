@@ -55,6 +55,14 @@ public static class AudioDevices
         catch { return null; }
     }
 
+    internal static MMDevice? ResolveExact(string? id, bool capture)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        using var en = new MMDeviceEnumerator();
+        try { return en.GetDevice(id); }
+        catch { return null; }
+    }
+
     internal static MMDevice? Resolve(string? id, bool capture)
     {
         using var en = new MMDeviceEnumerator();
@@ -314,7 +322,21 @@ internal sealed unsafe class AudioMixer : IDisposable
                 {
                     if (_appSystem != null) _appSystem.MixInto(left, right, Block);
                     else _system?.MixInto(left, right, Block);
+                }
 
+                // Envoie le son du jeu pur (AVANT mixage du micro) vers un éventuel câble virtuel Discord sur le PC de stream.
+                if (App.Link is { HasGameAudioTargets: true } link)
+                {
+                    for (int i = 0; i < Block; i++)
+                    {
+                        left[i] = SoftClip(left[i]);
+                        right[i] = SoftClip(right[i]);
+                    }
+                    link.SendGameAudioBlock(left, right, Block);
+                }
+
+                lock (_gate)
+                {
                     if (_micSender != null) _mic?.MixInto(micLeft, micRight, Block);
                     else _mic?.MixInto(left, right, Block);
                 }

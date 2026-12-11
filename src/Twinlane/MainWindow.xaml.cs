@@ -484,7 +484,42 @@ public partial class MainWindow : FluentWindow
         MicOutputCombo.ItemsSource = micOuts;
         MicOutputCombo.SelectedItem = micOuts.FirstOrDefault(d => d.Id == _s.MicOutputDeviceId) ?? micOuts[0];
 
+        var gameOuts = new List<AudioDeviceInfo> { new(AudioDevices.DefaultId, T("Désactivé", "Off")) };
+        gameOuts.AddRange(AudioDevices.List(capture: false)
+            .Skip(1)
+            .OrderByDescending(d => IsVirtualCableName(d.Name))
+            .ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase));
+        GameAudioOutputCombo.ItemsSource = gameOuts;
+        GameAudioOutputCombo.SelectedItem = gameOuts.FirstOrDefault(d => d.Id == _s.GameAudioOutputDeviceId) ?? gameOuts[0];
+
         UpdateMicSubtitle();
+        UpdateGameAudioOutputSubtitle();
+    }
+
+    private static bool IsVirtualCableName(string name)
+    {
+        var s = name.ToLowerInvariant();
+        return s.Contains("hi-fi") || s.Contains("cable") || s.Contains("vb-audio") ||
+               s.Contains("voicemeeter") || s.Contains("wave link") || s.Contains("virtual");
+    }
+
+    private void UpdateGameAudioOutputSubtitle()
+    {
+        if (string.IsNullOrEmpty(_s.GameAudioOutputDeviceId))
+        {
+            GameAudioOutputSub.Text = T("Câble virtuel (ex. Hi-Fi Cable) · sans OBS", "Virtual cable (e.g. Hi-Fi Cable) · no OBS");
+            return;
+        }
+        bool sameAsMic = _s.ReceiveMic && (
+            string.Equals(_s.GameAudioOutputDeviceId, _s.MicOutputDeviceId, StringComparison.OrdinalIgnoreCase) ||
+            (string.IsNullOrEmpty(_s.MicOutputDeviceId) &&
+             GameAudioOutputCombo.SelectedItem is AudioDeviceInfo gd &&
+             gd.Name.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)));
+        GameAudioOutputSub.Text = sameAsMic
+            ? T("Attention : même câble que le micro (coupe le micro ou utilise Hi-Fi Cable)",
+                "Warning: same cable as mic (turn off mic or use Hi-Fi Cable)")
+            : T("Son du jeu pur (sans micro) · choisis sa sortie dans Discord",
+                "Pure game audio (no mic) · pick its output in Discord");
     }
 
     private void UpdateMicSubtitle()
@@ -1241,6 +1276,7 @@ public partial class MainWindow : FluentWindow
         UpdateAudioTrackVisuals();
         UpdateVolumeTexts();
         ApplyLink();
+        UpdateGameAudioOutputSubtitle();
         UpdateStreamPcState();
     }
 
@@ -1319,6 +1355,7 @@ public partial class MainWindow : FluentWindow
         UpdateAudioTrackVisuals();
         UpdateVolumeTexts();
         ApplyLink();
+        UpdateGameAudioOutputSubtitle();
         UpdateStreamPcState();
     }
 
@@ -1328,7 +1365,17 @@ public partial class MainWindow : FluentWindow
         if (MicOutputCombo.SelectedItem is AudioDeviceInfo d) _s.MicOutputDeviceId = d.Id;
         _s.Save();
         ApplyLink();
+        UpdateGameAudioOutputSubtitle();
         if (IsStreamPc) UpdateStreamPcState();
+    }
+
+    private void GameAudioOutput_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (GameAudioOutputCombo.SelectedItem is AudioDeviceInfo d) _s.GameAudioOutputDeviceId = d.Id;
+        _s.Save();
+        ApplyLink();
+        UpdateGameAudioOutputSubtitle();
     }
 
     private async void VbCableInstall_Click(object sender, RoutedEventArgs e)
@@ -1414,8 +1461,8 @@ public partial class MainWindow : FluentWindow
             if (ok)
             {
                 ShowNotice(T("Pare-feu Windows configuré", "Windows Firewall configured"),
-                    T("Ports UDP 47810–47812 et 47816 autorisés sur les réseaux privés et publics.",
-                      "UDP ports 47810–47812 and 47816 allowed on Private and Public networks."),
+                    T("Ports UDP 47810–47813 et 47816 autorisés sur les réseaux privés et publics.",
+                      "UDP ports 47810–47813 and 47816 allowed on Private and Public networks."),
                     showUpdateButton: false);
             }
         }

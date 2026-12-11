@@ -48,7 +48,7 @@ public static class FirewallHelper
     {
         string cmd =
             $"/c netsh advfirewall firewall delete rule name=\"{RuleName}\" >nul 2>&1" +
-            $" & netsh advfirewall firewall add rule name=\"{RuleName}\" dir=in action=allow protocol=UDP localport=47810-47812,47816 profile=any enable=yes";
+            $" & netsh advfirewall firewall add rule name=\"{RuleName}\" dir=in action=allow protocol=UDP localport=47810-47813,47816 profile=any enable=yes";
 
         var psi = new ProcessStartInfo("cmd.exe", cmd)
         {

@@ -60,6 +60,8 @@ public sealed class AppSettings
     /// <summary>Sortie où jouer le micro du PC de jeu ("" = VB-CABLE détecté automatiquement).</summary>
     public string MicOutputDeviceId { get; set; } = "";
     public double MicLinkVolume { get; set; } = 1.0;
+    /// <summary>PC de stream : sortie virtuelle où jouer le son du jeu pour un partage Discord sans OBS ("" = désactivé).</summary>
+    public string GameAudioOutputDeviceId { get; set; } = "";
 
     /// <summary>PC de jeu : Twinlane passe derrière le jeu (GPU et processeur). Si le PC sature, c'est le flux qui saccade, pas le jeu.</summary>
     public bool GamePriority { get; set; } = true;

@@ -14,7 +14,7 @@ using static Twinlane.Util.Loc;
 namespace Twinlane.Link;
 
 /// <summary>Un autre Twinlane vu sur le réseau local.</summary>
-public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc, bool StreamActive = false);
+public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc, bool StreamActive = false, bool WantsGameAudio = false);
 
 /// <summary>
 /// Découverte des PC sans configuration : chaque Twinlane annonce son rôle par diffusion UDP
@@ -26,6 +26,8 @@ internal sealed class LinkDiscovery : IDisposable
     public const int AudioPort = 47811;
     /// <summary>Micro du PC de jeu vers le PC de stream.</summary>
     public const int MicPort = 47812;
+    /// <summary>Son du PC de jeu vers un câble audio virtuel sur le PC de stream (partage Discord).</summary>
+    public const int GameAudioPort = 47813;
     // Magic conservé pour compatibilité réseau avec les plugins OBS existants.
     private const string Magic = "FENIXLINK1";
     private static readonly TimeSpan Expiry = TimeSpan.FromSeconds(4);
@@ -43,6 +45,8 @@ internal sealed class LinkDiscovery : IDisposable
     public bool WantsReturn { get; set; }
     /// <summary>PC de stream : demande au PC de jeu de lui envoyer son micro (pour Discord via VB-CABLE).</summary>
     public bool WantsMic { get; set; }
+    /// <summary>PC de stream : demande au PC de jeu de lui envoyer le son du jeu vers un câble virtuel (partage Discord).</summary>
+    public bool WantsGameAudio { get; set; }
     /// <summary>PC de jeu : annonce un flux Direct actif pour la découverte automatique par le plugin OBS.</summary>
     public bool StreamActive { get; set; }
     public string StreamSourceName { get; set; } = "Twinlane";
@@ -164,7 +168,13 @@ internal sealed class LinkDiscovery : IDisposable
                 var parts = Encoding.UTF8.GetString(data).Split('|');
                 if (parts.Length < 5 || parts[0] != Magic || parts[1] == _instanceId) continue;
                 var role = parts[2] == "stream" ? PcRole.Stream : PcRole.Game;
-                var peer = new LinkPeer(parts[1], parts[3], role, parts[4] == "1", parts.Length > 5 && parts[5] == "1", from.Address, DateTime.UtcNow, parts.Length > 6 && parts[6] == "1");
+                var peer = new LinkPeer(
+                    parts[1], parts[3], role,
+                    parts[4] == "1",
+                    parts.Length > 5 && parts[5] == "1",
+                    from.Address, DateTime.UtcNow,
+                    parts.Length > 6 && parts[6] == "1",
+                    parts.Length > 9 && parts[9] == "1");
                 if (!_peers.ContainsKey(peer.InstanceId))
                     Log.Info($"Découverte : {peer.Machine} ({peer.Role}, {peer.Address}) retour={peer.WantsReturn} micro={peer.WantsMic}");
                 _peers[peer.InstanceId] = peer;
@@ -207,7 +217,8 @@ internal sealed class LinkDiscovery : IDisposable
                     var msg = Encoding.UTF8.GetBytes(string.Join('|', Magic, _instanceId,
                         Role == PcRole.Stream ? "stream" : "game", Environment.MachineName.ToUpperInvariant(),
                         WantsReturn ? "1" : "0", WantsMic ? "1" : "0",
-                        StreamActive ? "1" : "0", safeSource, DirectPort.ToString()));
+                        StreamActive ? "1" : "0", safeSource, DirectPort.ToString(),
+                        WantsGameAudio ? "1" : "0"));
 
                     // Boucle locale (deux rôles sur un même PC ou tests).
                     try { _loopTx.Send(msg, msg.Length, loopTarget); } catch { }
