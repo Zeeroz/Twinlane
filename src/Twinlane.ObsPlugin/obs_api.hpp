@@ -198,7 +198,9 @@ struct ObsApi {
     obs_property_t *(*obs_properties_add_int)(obs_properties_t *props, const char *name, const char *description, int min, int max, int step);
     obs_property_t *(*obs_properties_add_bool)(obs_properties_t *props, const char *name, const char *description);
     obs_property_t *(*obs_properties_add_button)(obs_properties_t *props, const char *name, const char *text, obs_property_clicked_t callback);
+    obs_property_t *(*obs_properties_add_button2)(obs_properties_t *props, const char *name, const char *text, obs_property_clicked_t callback, void *priv);
     obs_property_t *(*obs_properties_get)(obs_properties_t *props, const char *property);
+    void (*obs_property_set_description)(obs_property_t *p, const char *description);
     void (*obs_property_set_visible)(obs_property_t *p, bool visible);
     void (*obs_property_set_enabled)(obs_property_t *p, bool enabled);
     void (*obs_property_set_modified_callback)(obs_property_t *p, obs_property_modified_t modified);
@@ -238,7 +240,9 @@ struct ObsApi {
         ok &= sym(obs_properties_add_int, "obs_properties_add_int");
         ok &= sym(obs_properties_add_bool, "obs_properties_add_bool");
         ok &= sym(obs_properties_add_button, "obs_properties_add_button");
+        sym(obs_properties_add_button2, "obs_properties_add_button2");
         ok &= sym(obs_properties_get, "obs_properties_get");
+        sym(obs_property_set_description, "obs_property_set_description");
         ok &= sym(obs_property_set_visible, "obs_property_set_visible");
         ok &= sym(obs_property_set_enabled, "obs_property_set_enabled");
         ok &= sym(obs_property_set_modified_callback, "obs_property_set_modified_callback");

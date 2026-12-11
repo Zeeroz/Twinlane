@@ -1,5 +1,9 @@
 # Journal des modifications
 
+## 0.1.0-preview.3
+
+- **Correction (plugin OBS)** : corrige le crash d’OBS Studio (`0xc0000005` dans `WidgetInfo::ControlChanged`) lors du clic sur **Actualiser les PC / latence** dans les propriétés de la source `Twinlane (Direct GPU)`. Le bouton utilise maintenant `obs_properties_add_button2` avec mise à jour directe de la liste et du texte de statut via `obs_property_set_description`.
+
 ## 0.1.0-preview.2
 
 - **Correction** : clic sur les boutons de la barre de titre (**PC de jeu**, **PC de stream** et **Réglages**) qui était intercepté par le glissement de la fenêtre (`WM_NCHITTEST`).

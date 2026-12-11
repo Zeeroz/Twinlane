@@ -650,18 +650,32 @@ void populateHostList(obs_property_t *list) {
 bool onHostChanged(obs_properties_t *props, obs_property_t *, obs_data_t *settings) {
     const char *h = g_obs.obs_data_get_string(settings, kPropHost);
     bool manual = (h && std::strcmp(h, "manual") == 0);
-    g_obs.obs_property_set_visible(g_obs.obs_properties_get(props, kPropManualIp), manual);
-    g_obs.obs_property_set_visible(g_obs.obs_properties_get(props, kPropManualPort), manual);
+    if (obs_property_t *ip = g_obs.obs_properties_get(props, kPropManualIp))
+        g_obs.obs_property_set_visible(ip, manual);
+    if (obs_property_t *port = g_obs.obs_properties_get(props, kPropManualPort))
+        g_obs.obs_property_set_visible(port, manual);
     return true;
 }
 
+// Note : obs_properties_add_button passe l'obs_source_t* dans `data`, alors que
+// obs_properties_add_button2 passe notre `priv` (TwinlaneSource*). On n'appelle jamais
+// obs_source_update_properties ici : retourner `true` demande déjà à OBS de rafraîchir les contrôles.
 bool onRefreshClicked(obs_properties_t *props, obs_property_t *, void *data) {
+    if (obs_property_t *host = g_obs.obs_properties_get(props, kPropHost)) {
+        populateHostList(host);
+    }
     auto *src = static_cast<TwinlaneSource *>(data);
-    populateHostList(g_obs.obs_properties_get(props, kPropHost));
-    if (src && g_obs.obs_source_update_properties) {
-        g_obs.obs_source_update_properties(src->source);
+    if (src && g_obs.obs_property_set_description) {
+        if (obs_property_t *info = g_obs.obs_properties_get(props, kPropStatus)) {
+            std::string st = src->formatStatus();
+            g_obs.obs_property_set_description(info, st.c_str());
+        }
     }
     return true;
+}
+
+bool onRefreshClickedFallback(obs_properties_t *props, obs_property_t *prop, void *) {
+    return onRefreshClicked(props, prop, nullptr);
 }
 
 obs_properties_t *fl_get_properties(void *data) {
@@ -676,7 +690,11 @@ obs_properties_t *fl_get_properties(void *data) {
     g_obs.obs_properties_add_text(props, kPropManualIp, "Adresse IP", OBS_TEXT_DEFAULT);
     g_obs.obs_properties_add_int(props, kPropManualPort, "Port UDP", 1024, 65535, 1);
     g_obs.obs_properties_add_bool(props, kPropAudio, "Recevoir l'audio du jeu");
-    g_obs.obs_properties_add_button(props, kPropRefresh, "Actualiser les PC / latence", onRefreshClicked);
+    if (g_obs.obs_properties_add_button2) {
+        g_obs.obs_properties_add_button2(props, kPropRefresh, "Actualiser les PC / latence", onRefreshClicked, src);
+    } else {
+        g_obs.obs_properties_add_button(props, kPropRefresh, "Actualiser les PC / latence", onRefreshClickedFallback);
+    }
 
     std::string st = src ? src->formatStatus() : "Twinlane Direct GPU";
     obs_property_t *info = g_obs.obs_properties_add_text(props, kPropStatus, st.c_str(), OBS_TEXT_INFO);

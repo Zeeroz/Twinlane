@@ -1,9 +1,9 @@
 ; Installateur de Twinlane (Inno Setup 6.7 — style Windows 11 clair/sombre automatique, inspiré de Temhalo).
-; Compilé par build.ps1 :  ISCC.exe /DAppVersion=0.1.0-preview.2 /DAppNumericVersion=0.1.0.0 installer\Twinlane.iss
+; Compilé par build.ps1 :  ISCC.exe /DAppVersion=0.1.0-preview.3 /DAppNumericVersion=0.1.0.0 installer\Twinlane.iss
 ; Produit dist\Twinlane-<AppVersion>-Setup-x64.exe.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0-preview.2"
+  #define AppVersion "0.1.0-preview.3"
 #endif
 
 #ifndef AppNumericVersion
