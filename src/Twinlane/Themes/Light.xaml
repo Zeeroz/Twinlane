@@ -34,6 +34,9 @@
 
     <SolidColorBrush x:Key="LiveGreen" Color="#0F7B0F" />
     <SolidColorBrush x:Key="LiveGreenSoft" Color="#E3F1E3" />
+    <SolidColorBrush x:Key="ErrorBg" Color="#FDE7E9" />
+    <SolidColorBrush x:Key="ErrorBorder" Color="#E8B8BC" />
+    <SolidColorBrush x:Key="ErrorRed" Color="#C42B1C" />
     <SolidColorBrush x:Key="CheckMarkFg" Color="#FFFFFF" />
     <SolidColorBrush x:Key="LogoAccentBrush" Color="#FF5C28" />
 

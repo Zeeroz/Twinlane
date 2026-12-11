@@ -93,9 +93,29 @@
 
         <!-- ==================== BARRES D'INFORMATION (ERREURS & MISES À JOUR) ==================== -->
         <StackPanel Grid.Row="1" Margin="20,0,20,0">
-            <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10" IsClosable="True" Severity="Error"
-                        Title="{l:Tr 'Erreur', 'Error'}" />
-            <Border x:Name="UpdateBar" Margin="0,0,0,10" Padding="14,10" CornerRadius="8"
+            <Border x:Name="ErrorBar" Margin="0,0,0,8" Padding="12,8" CornerRadius="8"
+                    Background="{DynamicResource ErrorBg}" BorderBrush="{DynamicResource ErrorBorder}"
+                    BorderThickness="1" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:SymbolIcon Grid.Column="0" Symbol="ErrorCircle20" FontSize="17"
+                                   Foreground="{DynamicResource ErrorRed}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <TextBlock x:Name="ErrorMessageText" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0"
+                               FontSize="12.5" Foreground="{DynamicResource ChalkText}" TextWrapping="Wrap" />
+                    <Button Grid.Column="2" Style="{StaticResource TitleIconButton}"
+                            Width="28" Height="28" VerticalAlignment="Center"
+                            ToolTip="{l:Tr 'Fermer', 'Close'}"
+                            AutomationProperties.Name="{l:Tr 'Fermer', 'Close'}"
+                            Click="ErrorClose_Click">
+                        <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
+                    </Button>
+                </Grid>
+            </Border>
+            <Border x:Name="UpdateBar" Margin="0,0,0,8" Padding="14,10" CornerRadius="8"
                     Background="{DynamicResource SurfaceBg}" BorderBrush="{DynamicResource SurfaceBorder}"
                     BorderThickness="1" Visibility="Collapsed">
                 <Grid>
@@ -466,110 +486,111 @@
                     <ColumnDefinition Width="1.1*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Colonne gauche : Composants (Plugin OBS + VB-CABLE + Twinlane Camera) -->
-                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="18,14,18,8">
+                <!-- Colonne gauche : Composants (Plugin OBS + Twinlane Camera + VB-CABLE) -->
+                <Border Grid.Column="0" Style="{StaticResource Card}" Padding="16,12,12,10">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"
+                        <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Margin="0,0,4,8"
                                    Text="{l:Tr 'Composants', 'Components'}" />
 
-                        <!-- Ligne 1 : Plugin OBS -->
-                        <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,8">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
-                                    <Border x:Name="ObsBadgeInstalled" Width="20" Height="20" CornerRadius="10"
-                                            Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
-                                        <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Padding="0,0,10,0">
+                            <StackPanel>
+                                <!-- Ligne 1 : Plugin OBS -->
+                                <StackPanel Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                            <Border x:Name="ObsBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                                    Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                                <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                            </Border>
+                                            <Ellipse x:Name="ObsBadgeMissing" Width="20" Height="20"
+                                                     Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                            <TextBlock Style="{StaticResource RowLabel}" TextTrimming="CharacterEllipsis" Text="{l:Tr 'Plugin OBS Twinlane Direct', 'Twinlane Direct OBS Plugin'}" />
+                                            <TextBlock x:Name="ObsPluginStatus" Margin="0,2,0,0" Style="{StaticResource Hint}" />
+                                        </StackPanel>
+                                        <Button x:Name="ObsPluginInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                                Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                                Content="{l:Tr 'Installer', 'Install'}" Click="ObsPluginInstall_Click" />
+                                    </Grid>
+
+                                    <Border Margin="30,6,0,0" Padding="8,5" CornerRadius="6" Background="{DynamicResource SunkenBg}">
+                                        <TextBlock FontSize="11.5" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" LineHeight="15">
+                                            <Run Text="{l:Tr 'Dans OBS : ', 'In OBS: '}" /><Run FontWeight="SemiBold" Foreground="{DynamicResource ChalkText}" Text="{l:Tr 'Sources → + → Twinlane (Direct GPU)', 'Sources → + → Twinlane (Direct GPU)'}" /><Run Text="{l:Tr ', puis « Automatique ».', ', then “Automatic”.'}" />
+                                        </TextBlock>
                                     </Border>
-                                    <Ellipse x:Name="ObsBadgeMissing" Width="20" Height="20"
-                                             Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
-                                </Grid>
-                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="{l:Tr 'Plugin OBS Twinlane Direct', 'Twinlane Direct OBS Plugin'}" />
-                                    <TextBlock x:Name="ObsPluginStatus" Margin="0,2,0,0" Style="{StaticResource Hint}" />
                                 </StackPanel>
-                                <Button x:Name="ObsPluginInstallButton" Grid.Column="2" VerticalAlignment="Top"
-                                        Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
-                                        Content="{l:Tr 'Installer', 'Install'}" Click="ObsPluginInstall_Click" />
-                            </Grid>
 
-                            <Border Margin="30,6,0,0" Padding="9,6" CornerRadius="6" Background="{DynamicResource SunkenBg}">
-                                <TextBlock FontSize="11.5" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" LineHeight="16">
-                                    <Run Text="{l:Tr 'Dans OBS : ', 'In OBS: '}" /><Run FontWeight="SemiBold" Foreground="{DynamicResource ChalkText}" Text="{l:Tr 'Sources → + → Twinlane (Direct GPU)', 'Sources → + → Twinlane (Direct GPU)'}" /><Run Text="{l:Tr ', puis « Automatique ».', ', then “Automatic”.'}" />
-                                </TextBlock>
-                            </Border>
-                        </StackPanel>
+                                <Border Style="{StaticResource InnerDivider}" Margin="0,0,0,10" />
 
-                        <Border Grid.Row="2" Style="{StaticResource InnerDivider}" />
-
-                        <!-- Ligne 2 : Twinlane Camera (DirectShow pour Discord sans OBS) -->
-                        <StackPanel x:Name="VirtualCamRow" Grid.Row="3" VerticalAlignment="Center">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
-                                    <Border x:Name="VcamBadgeInstalled" Width="20" Height="20" CornerRadius="10"
-                                            Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
-                                        <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
-                                    </Border>
-                                    <Ellipse x:Name="VcamBadgeMissing" Width="20" Height="20"
-                                             Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
-                                </Grid>
-                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="{l:Tr 'Twinlane Camera (Discord)', 'Twinlane Camera (Discord)'}" />
-                                    <TextBlock x:Name="VcamStatusText" Margin="0,2,0,0" Style="{StaticResource Hint}"
-                                               Text="{l:Tr 'Facultatif. Caméra virtuelle directe pour Discord, sans OBS.', 'Optional. Direct virtual camera for Discord, without OBS.'}" />
+                                <!-- Ligne 2 : Twinlane Camera (DirectShow pour Discord sans OBS) -->
+                                <StackPanel x:Name="VirtualCamRow" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                            <Border x:Name="VcamBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                                    Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                                <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                            </Border>
+                                            <Ellipse x:Name="VcamBadgeMissing" Width="20" Height="20"
+                                                     Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                            <TextBlock Style="{StaticResource RowLabel}" TextTrimming="CharacterEllipsis" Text="{l:Tr 'Twinlane Camera (Discord)', 'Twinlane Camera (Discord)'}" />
+                                            <TextBlock x:Name="VcamStatusText" Margin="0,2,0,0" Style="{StaticResource Hint}"
+                                                       Text="{l:Tr 'Facultatif. Caméra virtuelle directe pour Discord, sans OBS.', 'Optional. Direct virtual camera for Discord, without OBS.'}" />
+                                        </StackPanel>
+                                        <Button x:Name="VcamInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                                Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                                Content="{l:Tr 'Installer', 'Install'}" Click="VcamInstall_Click" />
+                                    </Grid>
                                 </StackPanel>
-                                <Button x:Name="VcamInstallButton" Grid.Column="2" VerticalAlignment="Top"
-                                        Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
-                                        Content="{l:Tr 'Installer', 'Install'}" Click="VcamInstall_Click" />
-                            </Grid>
-                        </StackPanel>
 
-                        <Border Grid.Row="4" Style="{StaticResource InnerDivider}" />
+                                <Border Style="{StaticResource InnerDivider}" Margin="0,0,0,10" />
 
-                        <!-- Ligne 3 : VB-CABLE -->
-                        <StackPanel x:Name="VbCableRow" Grid.Row="5" VerticalAlignment="Center">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
-                                    <Border x:Name="VbBadgeInstalled" Width="20" Height="20" CornerRadius="10"
-                                            Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
-                                        <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
-                                    </Border>
-                                    <Ellipse x:Name="VbBadgeMissing" Width="20" Height="20"
-                                             Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
-                                </Grid>
-                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="VB-CABLE" />
-                                    <TextBlock x:Name="VbCableProgress" Margin="0,2,0,0" Style="{StaticResource Hint}"
-                                               Text="{l:Tr 'Facultatif. Fait arriver le micro du joueur dans Discord.', 'Optional. Routes the player mic into Discord.'}" />
+                                <!-- Ligne 3 : VB-CABLE -->
+                                <StackPanel x:Name="VbCableRow" Margin="0,0,0,2">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                            <Border x:Name="VbBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                                    Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                                <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                            </Border>
+                                            <Ellipse x:Name="VbBadgeMissing" Width="20" Height="20"
+                                                     Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                            <TextBlock Style="{StaticResource RowLabel}" Text="VB-CABLE" />
+                                            <TextBlock x:Name="VbCableProgress" Margin="0,2,0,0" Style="{StaticResource Hint}"
+                                                       Text="{l:Tr 'Facultatif. Fait arriver le micro du joueur dans Discord.', 'Optional. Routes the player mic into Discord.'}" />
+                                        </StackPanel>
+                                        <Button x:Name="VbCableInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                                Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                                Content="{l:Tr 'Installer', 'Install'}" Click="VbCableInstall_Click" />
+                                    </Grid>
                                 </StackPanel>
-                                <Button x:Name="VbCableInstallButton" Grid.Column="2" VerticalAlignment="Top"
-                                        Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
-                                        Content="{l:Tr 'Installer', 'Install'}" Click="VbCableInstall_Click" />
-                            </Grid>
-                        </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
                 </Border>
 
@@ -995,7 +1016,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.10" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.11" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

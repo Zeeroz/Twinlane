@@ -112,10 +112,10 @@ public static class ObsPluginInstaller
         try
         {
             string cleanupLegacy = Directory.Exists(LegacyPluginRoot)
-                ? $" & rmdir /S /Q \"{LegacyPluginRoot}\" 2>nul"
+                ? $" && (rmdir /S /Q \"{LegacyPluginRoot}\" 2>nul || ver >nul)"
                 : "";
             var psi = new ProcessStartInfo("cmd.exe",
-                $"/c mkdir \"{TargetDir}\" 2>nul & copy /Y \"{tmp}\" \"{TargetPath}\"{cleanupLegacy}")
+                $"/c (if not exist \"{TargetDir}\" mkdir \"{TargetDir}\") && copy /Y \"{tmp}\" \"{TargetPath}\"{cleanupLegacy}")
             {
                 UseShellExecute = true,
                 Verb = "runas",
@@ -123,7 +123,7 @@ public static class ObsPluginInstaller
             };
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("Impossible de lancer l'installation.");
             p.WaitForExit(30_000);
-            if (p.ExitCode != 0 || !File.Exists(TargetPath))
+            if (p.ExitCode != 0 || GetState() != ObsPluginState.Installed)
                 throw new InvalidOperationException("La copie du plugin OBS a échoué (ferme OBS si le fichier est verrouillé).");
             Log.Info("Plugin OBS installé (avec élévation) dans " + TargetPath);
         }

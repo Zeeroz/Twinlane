@@ -93,9 +93,9 @@ public static class VirtualCamInstaller
         try
         {
             string cmd =
-                $"/c mkdir \"{TargetDir}\" 2>nul" +
-                $" & copy /Y \"{tmp}\" \"{TargetPath}\"" +
-                $" & regsvr32 /s \"{TargetPath}\"";
+                $"/c (if not exist \"{TargetDir}\" mkdir \"{TargetDir}\")" +
+                $" && copy /Y \"{tmp}\" \"{TargetPath}\"" +
+                $" && regsvr32 /s \"{TargetPath}\"";
 
             var psi = new ProcessStartInfo("cmd.exe", cmd)
             {
@@ -107,9 +107,9 @@ public static class VirtualCamInstaller
             using var p = Process.Start(psi)
                 ?? throw new InvalidOperationException(T("Impossible de lancer l'enregistrement de la caméra.", "Could not launch camera registration."));
             p.WaitForExit(30_000);
-            if (p.ExitCode != 0 || !IsRegisteredInCom())
-                throw new InvalidOperationException(T("Impossible d'enregistrer Twinlane Camera. Ferme Discord/OBS si la caméra est déjà utilisée puis réessaie.",
-                                                      "Could not register Twinlane Camera. Close Discord/OBS if the camera is currently in use, then try again."));
+            if (p.ExitCode != 0 || !IsRegisteredInCom() || GetState() != VirtualCamState.Installed)
+                throw new InvalidOperationException(T("Impossible de mettre à jour Twinlane Camera : ferme complètement Discord (y compris dans la barre des tâches) et OBS, puis réessaie.",
+                                                      "Could not update Twinlane Camera: fully close Discord (including from the system tray) and OBS, then try again."));
 
             Log.Info("Twinlane Camera enregistrée : " + TargetPath);
             return true;

@@ -44,6 +44,7 @@ public sealed class LinkService : IDisposable
     private AudioLinkReceiver? _gameAudioReceiver;
     private string? _gameAudioReceiverDevice;
     private bool _vbCableMissing;
+    private bool _vbCableMissingLogged;
 
     public PcRole Role => _discovery.Role;
     public bool IsSharing => _sender != null;
@@ -130,14 +131,27 @@ public sealed class LinkService : IDisposable
                 ? AudioDevices.FindVbCable()
                 : AudioDevices.Resolve(_s.MicOutputDeviceId, capture: false);
             _vbCableMissing = device == null;
-            Log.Info(device == null ? "Micro du joueur : VB-CABLE introuvable" : $"Micro du joueur : lecture dans « {device.FriendlyName} »");
-            if (device != null)
+            if (device == null)
             {
+                if (!_vbCableMissingLogged)
+                {
+                    _vbCableMissingLogged = true;
+                    Log.Info("Micro du joueur : VB-CABLE introuvable");
+                }
+            }
+            else
+            {
+                _vbCableMissingLogged = false;
+                Log.Info($"Micro du joueur : lecture dans « {device.FriendlyName} »");
                 _micReceiver = new AudioLinkReceiver(LinkDiscovery.MicPort, device, "Twinlane micro du PC de jeu");
                 _micReceiverDevice = _s.MicOutputDeviceId;
             }
         }
-        if (!want) _vbCableMissing = false;
+        if (!want)
+        {
+            _vbCableMissing = false;
+            _vbCableMissingLogged = false;
+        }
         if (_micReceiver != null) _micReceiver.Volume = (float)_s.MicLinkVolume;
 
         _discovery.WantsMic = _micReceiver != null;
@@ -195,7 +209,7 @@ public sealed class LinkService : IDisposable
 
     private int _tick;
     private TimeSpan _lastStreamCpu;
-    private DateTime _lastStreamCpuAt = DateTime.UtcNow;
+    private DateTime _lastStreamCpuAt = DateTime.MinValue;
 
     private void Tick()
     {
@@ -246,7 +260,8 @@ public sealed class LinkService : IDisposable
         try
         {
             var now = DateTime.UtcNow;
-            double sec = Math.Max(0.5, (now - _lastStreamCpuAt).TotalSeconds);
+            bool firstSample = _lastStreamCpuAt == DateTime.MinValue || (now - _lastStreamCpuAt).TotalSeconds > 30;
+            double sec = firstSample ? 0 : Math.Max(0.5, (now - _lastStreamCpuAt).TotalSeconds);
             _lastStreamCpuAt = now;
             double cpuPct = 0;
             long wsMb = 0;
@@ -254,7 +269,7 @@ public sealed class LinkService : IDisposable
             using (var proc = System.Diagnostics.Process.GetCurrentProcess())
             {
                 var cur = proc.TotalProcessorTime;
-                if (_lastStreamCpu != TimeSpan.Zero)
+                if (!firstSample && _lastStreamCpu != TimeSpan.Zero)
                     cpuPct = (cur - _lastStreamCpu).TotalSeconds / (sec * Environment.ProcessorCount) * 100.0;
                 _lastStreamCpu = cur;
                 wsMb = proc.WorkingSet64 / (1024 * 1024);
@@ -262,7 +277,8 @@ public sealed class LinkService : IDisposable
             }
             var gamePeer = _discovery.Peers(PcRole.Game).FirstOrDefault();
             string peerStr = gamePeer != null ? $"{gamePeer.Machine}@{gamePeer.Address} (live={gamePeer.StreamActive})" : "aucun";
-            Log.Info($"Télémétrie PC de stream {sec:0}s : pair={peerStr} | CPU {cpuPct:0.0}% | RAM {wsMb} Mo ({threads} thr) | audio : {FormatAudioTelemetry()}");
+            string spanStr = firstSample ? "(init)" : $"{sec:0}s";
+            Log.Info($"Télémétrie PC de stream {spanStr} : pair={peerStr} | CPU {cpuPct:0.0}% | RAM {wsMb} Mo ({threads} thr) | audio : {FormatAudioTelemetry()}");
         }
         catch { /* ignoré */ }
     }
@@ -347,6 +363,7 @@ public sealed class LinkService : IDisposable
     }
 
     public bool VbCableMissing => _vbCableMissing;
+    public bool HasMicReceiver => _micReceiver != null;
     public bool ShareExcludesObs => _sender?.ExcludesObs ?? false;
     public bool ShareConnected => _sender is { Targets.Length: > 0 };
     public string? DiscoveryError => _discovery.Error;

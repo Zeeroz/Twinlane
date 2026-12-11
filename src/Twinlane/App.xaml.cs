@@ -402,8 +402,17 @@ public partial class App : Application
         }
 
         ApplyTheme(ApplicationTheme.Dark);
+        win.Width = 880;
+        win.Height = 580;
+        win.SetRole(PcRole.Stream);
+        win.SetSettingsPage(false);
+        win.ShowError("Impossible de mettre à jour Twinlane Camera : ferme complètement Discord (y compris dans la barre des tâches) et OBS, puis réessaie.");
+        Snap("ui_dark_stream_error.png");
+
         win.Width = 720;
         win.Height = 520;
+        Snap("ui_dark_stream_min_error.png");
+
         win.SetRole(PcRole.Game);
         win.SetSettingsPage(false);
         Snap("ui_dark_game_min.png");

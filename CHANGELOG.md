@@ -1,5 +1,19 @@
 # Journal des modifications
 
+## 0.1.0-preview.11
+
+- **Corrections performances & fuite mémoire (PC de stream)** :
+  - Suppression de l’énumération COM audio (`FindVbCable`) qui tournait deux fois par seconde dans la boucle UI et fuyait un objet `MMDevice` à chaque cycle (faisait monter la RAM à ~330 Mo et le CPU à ~3,5 % au repos).
+  - Évite de recréer l’animation du lien et les styles WPF à chaque tick de 500 ms (CPU au repos < 0,3 %, RAM divisée par 3).
+- **Correction UI (chevauchement sur PC de stream)** :
+  - Remplacement de la bannière d’erreur `InfoBar` par un bandeau compact cohérent avec la bannière de mise à jour, effacé automatiquement au clic sur un bouton d’installation.
+  - La carte **Composants** (Plugin OBS, Twinlane Camera, VB-CABLE) utilise désormais un conteneur défilant propre : aucun chevauchement même quand un bandeau d’erreur ou de mise à jour est affiché ou que la fenêtre est réduite.
+- **Correction installation / mise à jour (`Twinlane Camera` & plugin OBS)** :
+  - Vérifie désormais que la copie de `twinlane-cam.dll` (et `twinlane-obs.dll`) a réellement réussi (enchaînement `&&` + vérification SHA-256) au lieu d’afficher un faux succès quand Discord ou OBS verrouille la DLL. Affiche un message clair invitant à fermer Discord (y compris dans la barre des tâches) puis réessayer.
+- **Journaux plus propres** :
+  - Supprime la répétition toutes les 5 s du message *« Micro du joueur : VB-CABLE introuvable »* dans les logs (journalisé une seule fois par changement d’état).
+  - Corrige le premier échantillon de télémétrie CPU sur PC de stream.
+
 ## 0.1.0-preview.10
 
 - **Son du jeu vers un câble audio virtuel pour Discord (PC de stream)** :
