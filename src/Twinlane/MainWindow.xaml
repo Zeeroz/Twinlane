@@ -799,11 +799,14 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" VerticalAlignment="Center" Style="{StaticResource SettingsRowLabel}"
-                                               Text="{l:Tr 'Journaux et écrans', 'Logs and displays'}" />
+                                               Text="{l:Tr 'Réseau et journaux', 'Network and logs'}" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
-                                                Content="{l:Tr 'Ouvrir les journaux', 'Open logs'}" Click="OpenLogs_Click" />
-                                        <Button Margin="8,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                        <Button x:Name="FirewallButton" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                                ToolTip="{l:Tr 'Autoriser les ports UDP 47810–47812 et 47816 dans le pare-feu Windows (réseaux privés et publics)', 'Allow UDP ports 47810–47812 and 47816 in Windows Firewall (Private and Public networks)'}"
+                                                Content="{l:Tr 'Pare-feu', 'Firewall'}" Click="Firewall_Click" />
+                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
+                                                Content="{l:Tr 'Journaux', 'Logs'}" Click="OpenLogs_Click" />
+                                        <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}" Height="30" Padding="10,0"
                                                 Content="{l:Tr 'Actualiser', 'Refresh'}" Click="RefreshDisplays_Click" />
                                     </StackPanel>
                                 </Grid>
@@ -921,7 +924,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.4" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.5" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

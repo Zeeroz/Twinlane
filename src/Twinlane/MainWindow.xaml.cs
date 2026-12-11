@@ -80,6 +80,8 @@ public partial class MainWindow : FluentWindow
     private bool _exiting;
     private bool _closed;
     private bool _updating;
+    private bool _firewallAllowed;
+    private string? _localLanIp;
     private bool _previewOpaqueBg;
     private bool _pulseActive;
     private Storyboard? _pulseStoryboard;
@@ -108,6 +110,7 @@ public partial class MainWindow : FluentWindow
         BuildFpsSegmented();
         LoadDisplays();
         LoadAudioDevices();
+        RefreshNetworkInfo();
         ApplySettingsToUi();
         RefreshObsPluginStatus();
         UpdateUiState();
@@ -192,6 +195,7 @@ public partial class MainWindow : FluentWindow
         if (open)
         {
             RefreshObsPluginStatus();
+            RefreshNetworkInfo();
             UpdateStartupStateLabels();
         }
     }
@@ -858,9 +862,12 @@ public partial class MainWindow : FluentWindow
         LeftNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
         LeftNodeTitle.Text = T("Ce PC", "This PC");
         LeftNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
-        LeftNodeSub.Text = string.IsNullOrEmpty(gpuShort)
-            ? Environment.MachineName
-            : $"{Environment.MachineName} · {gpuShort}";
+        LeftNodeSub.Text = !string.IsNullOrEmpty(_localLanIp)
+            ? (string.IsNullOrEmpty(gpuShort) ? _localLanIp : $"{_localLanIp} · {gpuShort}")
+            : (string.IsNullOrEmpty(gpuShort) ? Environment.MachineName : $"{Environment.MachineName} · {gpuShort}");
+        LeftNodeSub.ToolTip = !string.IsNullOrEmpty(_localLanIp)
+            ? $"{Environment.MachineName} · {_localLanIp} · {gpuShort}"
+            : LeftNodeSub.Text;
 
         RightNodeIcon.Symbol = SymbolRegular.Desktop20;
         var peerIp = _engine.ConnectedPeerAddress;
@@ -892,7 +899,8 @@ public partial class MainWindow : FluentWindow
                                    "Open OBS on the streaming PC, then go live");
             LinkLatencyText.Text = T("hors ligne", "offline");
             LinkLatencyText.SetResourceReference(TextBlock.ForegroundProperty, "FaintText");
-            LinkDetailsText.Text = $"{CodecLabel(_s.DirectCodec)} · {_s.DirectBitrateMbps} {T("Mb/s", "Mbps")} · Direct GPU · UDP {_s.DirectPort}";
+            string endpoint = !string.IsNullOrEmpty(_localLanIp) ? $"{_localLanIp}:{_s.DirectPort}" : $"UDP {_s.DirectPort}";
+            LinkDetailsText.Text = $"{CodecLabel(_s.DirectCodec)} · {_s.DirectBitrateMbps} {T("Mb/s", "Mbps")} · Direct GPU · {endpoint}";
         }
         else
         {
@@ -973,7 +981,9 @@ public partial class MainWindow : FluentWindow
         RightNodeIcon.SetResourceReference(Control.ForegroundProperty, "ChalkText");
         RightNodeTitle.Text = T("Ce PC", "This PC");
         RightNodeTitle.SetResourceReference(TextBlock.ForegroundProperty, "ChalkText");
-        RightNodeSub.Text = T("OBS · décodage GPU", "OBS · GPU decode");
+        RightNodeSub.Text = !string.IsNullOrEmpty(_localLanIp)
+            ? T($"{_localLanIp} · OBS · décodage GPU", $"{_localLanIp} · OBS · GPU decode")
+            : T("OBS · décodage GPU", "OBS · GPU decode");
 
         LinkLineSolid.Visibility = activeLink ? Visibility.Visible : Visibility.Collapsed;
         LinkLineDashed.Visibility = activeLink ? Visibility.Collapsed : Visibility.Visible;
@@ -994,8 +1004,11 @@ public partial class MainWindow : FluentWindow
         LinkDetailsText.Text = activeLink
             ? T($"Reçu depuis {gamePeer?.Machine ?? "PC de jeu"} · Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · Audio 5 ms",
                 $"Receiving from {gamePeer?.Machine ?? "Gaming PC"} · D3D11VA zero-copy decode · UDP {_s.DirectPort} · 5 ms audio")
-            : T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · En attente du flux vidéo dans OBS",
-                $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · Waiting for video stream in OBS");
+            : (!_firewallAllowed && gamePeer == null
+                ? T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · Aucun PC détecté ? Autorise le pare-feu dans Réglages",
+                    $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · No PC found? Allow firewall in Settings")
+                : T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · En attente du flux vidéo dans OBS",
+                    $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · Waiting for video stream in OBS"));
 
         // Composant VB-CABLE
         bool vbInstalled = !_link.VbCableMissing && AudioDevices.FindVbCable() != null;
@@ -1312,11 +1325,48 @@ public partial class MainWindow : FluentWindow
         foreach (var d in _displays) IdentifyOverlay.Flash(d);
     }
 
+    private void RefreshNetworkInfo()
+    {
+        _localLanIp = Link.LinkDiscovery.GetPrimaryLanIp();
+        _firewallAllowed = FirewallHelper.IsRuleInstalled();
+        FirewallButton.Content = _firewallAllowed
+            ? T("Pare-feu ✓", "Firewall ✓")
+            : T("Pare-feu", "Firewall");
+    }
+
+    private async void Firewall_Click(object sender, RoutedEventArgs e)
+    {
+        FirewallButton.IsEnabled = false;
+        try
+        {
+            bool ok = await FirewallHelper.EnsureRulesAsync();
+            RefreshNetworkInfo();
+            UpdateUiState();
+            if (ok)
+            {
+                ShowNotice(T("Pare-feu Windows configuré", "Windows Firewall configured"),
+                    T("Ports UDP 47810–47812 et 47816 autorisés sur les réseaux privés et publics.",
+                      "UDP ports 47810–47812 and 47816 allowed on Private and Public networks."),
+                    showUpdateButton: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Configuration pare-feu échouée", ex);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            FirewallButton.IsEnabled = true;
+        }
+    }
+
     private void RefreshDisplays_Click(object sender, RoutedEventArgs e)
     {
         _loading = true;
         LoadDisplays();
         LoadAudioDevices();
+        RefreshNetworkInfo();
         _loading = false;
         UpdateUiState();
     }

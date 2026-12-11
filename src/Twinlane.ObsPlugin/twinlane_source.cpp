@@ -78,6 +78,8 @@ private:
         if (s == INVALID_SOCKET) return;
         BOOL reuse = TRUE;
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+        BOOL broadcast = TRUE;
+        setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&broadcast), sizeof(broadcast));
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;

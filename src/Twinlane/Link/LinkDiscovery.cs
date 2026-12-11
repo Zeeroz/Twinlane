@@ -8,9 +8,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using Twinlane.Core;
-
 using Twinlane.Util;
-
 using static Twinlane.Util.Loc;
 
 namespace Twinlane.Link;
@@ -20,7 +18,7 @@ public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bo
 
 /// <summary>
 /// Découverte des PC sans configuration : chaque Twinlane annonce son rôle par diffusion UDP
-/// toutes les secondes, et écoute les annonces des autres.
+/// sur chaque carte réseau IPv4 active toutes les secondes, et écoute les annonces des autres.
 /// </summary>
 internal sealed class LinkDiscovery : IDisposable
 {
@@ -35,7 +33,7 @@ internal sealed class LinkDiscovery : IDisposable
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, LinkPeer> _peers = new();
     private readonly UdpClient _rx;
-    private readonly UdpClient _tx;
+    private readonly UdpClient _loopTx;
     private readonly Thread _rxThread;
     private readonly Thread _txThread;
     private volatile bool _running = true;
@@ -59,7 +57,7 @@ internal sealed class LinkDiscovery : IDisposable
         try { _rx.Client.Bind(new IPEndPoint(IPAddress.Any, BeaconPort)); }
         catch (Exception ex) { Error = T("Découverte réseau indisponible : ", "Network discovery unavailable: ") + ex.Message; Log.Error(Error); }
 
-        _tx = new UdpClient { EnableBroadcast = true };
+        _loopTx = new UdpClient { EnableBroadcast = true };
 
         _rxThread = new Thread(Listen) { IsBackground = true, Name = "Twinlane découverte (écoute)" };
         _txThread = new Thread(Announce) { IsBackground = true, Name = "Twinlane découverte (annonce)" };
@@ -78,6 +76,66 @@ internal sealed class LinkDiscovery : IDisposable
     {
         var now = DateTime.UtcNow;
         return _peers.Values.FirstOrDefault(p => p.Address.Equals(address) && now - p.LastSeenUtc < Expiry)?.Machine;
+    }
+
+    /// <summary>Adresse IPv4 locale principale du PC (Ethernet/Wi-Fi LAN en priorité, sinon câble direct).</summary>
+    public static string? GetPrimaryLanIp()
+    {
+        try
+        {
+            string? bestWithGateway = null;
+            int bestScore = int.MinValue;
+            string? fallback = null;
+
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                    continue;
+
+                var props = nic.GetIPProperties();
+                bool hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(g.Address));
+                bool looksVirtual = IsVirtualAdapter(nic);
+
+                foreach (var ua in props.UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var bytes = ua.Address.GetAddressBytes();
+                    bool isApipa = bytes[0] == 169 && bytes[1] == 254;
+                    string ip = ua.Address.ToString();
+
+                    int score = 0;
+                    if (hasGateway) score += 100;
+                    if (!looksVirtual) score += 50;
+                    if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 20;
+                    else if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 10;
+                    if (isApipa) score -= 40;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestWithGateway = ip;
+                    }
+                    fallback ??= ip;
+                }
+            }
+            return bestWithGateway ?? fallback;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsVirtualAdapter(NetworkInterface nic)
+    {
+        string d = (nic.Description + " " + nic.Name).ToLowerInvariant();
+        return d.Contains("virtual") || d.Contains("hyper-v") || d.Contains("vmware") ||
+               d.Contains("vbox") || d.Contains("wsl") || d.Contains("docker") ||
+               d.Contains("vpn") || d.Contains("wireguard") || d.Contains("tailscale") ||
+               d.Contains("zerotier") || d.Contains("hamachi") || d.Contains("tap-") ||
+               d.Contains("wintun") || d.Contains("bluetooth");
     }
 
     private void Listen()
@@ -102,42 +160,98 @@ internal sealed class LinkDiscovery : IDisposable
         }
     }
 
+    private sealed record NicSender(IPAddress LocalIp, IPAddress SubnetBroadcast, UdpClient Client);
+
     private void Announce()
     {
-        IPAddress[] targets = Array.Empty<IPAddress>();
-        DateTime nextTargets = DateTime.MinValue;
-        while (_running)
+        var senders = new List<NicSender>();
+        DateTime nextRefresh = DateTime.MinValue;
+        var loopTarget = new IPEndPoint(IPAddress.Loopback, BeaconPort);
+        var limitedBroadcast = new IPEndPoint(IPAddress.Broadcast, BeaconPort);
+
+        try
         {
-            try
+            while (_running)
             {
-                // Lister les cartes réseau coûte cher : une fois toutes les 10 s suffit.
-                if (DateTime.UtcNow >= nextTargets)
+                try
                 {
-                    targets = BroadcastTargets().ToArray();
-                    nextTargets = DateTime.UtcNow.AddSeconds(10);
+                    // Actualise la liste des cartes réseau toutes les 10 s (gère VPN, branchement Ethernet, Wi-Fi).
+                    if (DateTime.UtcNow >= nextRefresh)
+                    {
+                        RebuildNicSenders(senders);
+                        nextRefresh = DateTime.UtcNow.AddSeconds(10);
+                    }
+
+                    var safeSource = (StreamSourceName ?? "Twinlane").Replace('|', ' ');
+                    var msg = Encoding.UTF8.GetBytes(string.Join('|', Magic, _instanceId,
+                        Role == PcRole.Stream ? "stream" : "game", Environment.MachineName.ToUpperInvariant(),
+                        WantsReturn ? "1" : "0", WantsMic ? "1" : "0",
+                        StreamActive ? "1" : "0", safeSource, DirectPort.ToString()));
+
+                    // Boucle locale (deux rôles sur un même PC ou tests).
+                    try { _loopTx.Send(msg, msg.Length, loopTarget); } catch { }
+
+                    // Un socket lié à chaque carte IPv4 active : garantit que la balise sort réellement
+                    // par la bonne carte Ethernet/Wi-Fi même en présence d'un VPN ou d'interfaces virtuelles.
+                    foreach (var s in senders)
+                    {
+                        try { s.Client.Send(msg, msg.Length, new IPEndPoint(s.SubnetBroadcast, BeaconPort)); } catch { }
+                        if (!s.SubnetBroadcast.Equals(IPAddress.Broadcast))
+                        {
+                            try { s.Client.Send(msg, msg.Length, limitedBroadcast); } catch { }
+                        }
+                    }
                 }
-                var safeSource = (StreamSourceName ?? "Twinlane").Replace('|', ' ');
-                var msg = Encoding.UTF8.GetBytes(string.Join('|', Magic, _instanceId,
-                    Role == PcRole.Stream ? "stream" : "game", Environment.MachineName.ToUpperInvariant(),
-                    WantsReturn ? "1" : "0", WantsMic ? "1" : "0",
-                    StreamActive ? "1" : "0", safeSource, DirectPort.ToString()));
-                foreach (var target in targets)
-                {
-                    try { _tx.Send(msg, msg.Length, new IPEndPoint(target, BeaconPort)); } catch { /* interface indisponible */ }
-                }
+                catch { /* ignoré */ }
+                for (int i = 0; i < 10 && _running; i++) Thread.Sleep(100);
             }
-            catch { /* ignoré */ }
-            for (int i = 0; i < 10 && _running; i++) Thread.Sleep(100);
+        }
+        finally
+        {
+            foreach (var s in senders) { try { s.Client.Dispose(); } catch { } }
+            senders.Clear();
         }
     }
 
-    /// <summary>Adresse de diffusion de chaque carte réseau active, plus la boucle locale (deux rôles sur un même PC).</summary>
-    private static IEnumerable<IPAddress> BroadcastTargets()
+    private static void RebuildNicSenders(List<NicSender> current)
     {
-        var list = new List<IPAddress> { IPAddress.Loopback };
+        var active = ActiveIpv4Interfaces();
+        var activeKeys = new HashSet<(IPAddress, IPAddress)>(active);
+
+        // Supprime les cartes disparues.
+        for (int i = current.Count - 1; i >= 0; i--)
+        {
+            if (!activeKeys.Contains((current[i].LocalIp, current[i].SubnetBroadcast)))
+            {
+                try { current[i].Client.Dispose(); } catch { }
+                current.RemoveAt(i);
+            }
+        }
+
+        // Ajoute les nouvelles cartes actives.
+        foreach (var (localIp, bc) in active)
+        {
+            if (current.Any(s => s.LocalIp.Equals(localIp) && s.SubnetBroadcast.Equals(bc)))
+                continue;
+            try
+            {
+                var client = new UdpClient(new IPEndPoint(localIp, 0)) { EnableBroadcast = true };
+                current.Add(new NicSender(localIp, bc, client));
+            }
+            catch
+            {
+                // Interface transitoire ou indisponible.
+            }
+        }
+    }
+
+    private static List<(IPAddress LocalIp, IPAddress SubnetBroadcast)> ActiveIpv4Interfaces()
+    {
+        var list = new List<(IPAddress, IPAddress)>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                continue;
             foreach (var ua in nic.GetIPProperties().UnicastAddresses)
             {
                 if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
@@ -145,16 +259,16 @@ internal sealed class LinkDiscovery : IDisposable
                 var mask = ua.IPv4Mask.GetAddressBytes();
                 var bc = new byte[4];
                 for (int i = 0; i < 4; i++) bc[i] = (byte)(ip[i] | ~mask[i]);
-                list.Add(new IPAddress(bc));
+                list.Add((ua.Address, new IPAddress(bc)));
             }
         }
-        return list.Distinct();
+        return list;
     }
 
     public void Dispose()
     {
         _running = false;
         _rx.Close();
-        _tx.Close();
+        _loopTx.Close();
     }
 }

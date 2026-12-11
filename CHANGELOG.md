@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## 0.1.0-preview.5
+
+- **Découverte réseau multi-interface** : chaque balise UDP `47810` est désormais émise depuis un socket lié à chaque carte réseau IPv4 active (broadcast de sous-réseau + `255.255.255.255`), ce qui fiabilise la détection avec un VPN, un câble Ethernet direct ou plusieurs cartes réseau. Option `SO_BROADCAST` ajoutée côté plugin OBS.
+- **Affichage de l’IP locale** directement dans la carte Lien (PC de jeu et PC de stream) et dans la ligne de détails (`IP:47816`) pour faciliter la configuration manuelle si besoin.
+- **Pare-feu Windows en 1 clic** : bouton **Pare-feu** dans **Réglages → Dépannage** ouvrant les ports UDP `47810–47812` et `47816` en entrée sur les réseaux privés et publics (couvre Twinlane et OBS en une seule règle).
+
 ## 0.1.0-preview.4
 
 - **Correction (mises à jour dans l’app)** : le bandeau de mise à jour (`ui:InfoBar`) masquait les boutons d’action dans WPF-UI. Le bandeau affiche désormais clairement **Installer la mise à jour** et **Plus tard**, et dans **Réglages → À propos**, le bouton **Rechercher une mise à jour** se transforme directement en bouton **Installer la mise à jour** dès qu’une version plus récente est détectée.
