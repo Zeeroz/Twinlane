@@ -201,6 +201,23 @@ public partial class MainWindow : FluentWindow
 
     // --- Mises à jour ---
 
+    private void SyncUpdateButtonUi()
+    {
+        if (_update != null)
+        {
+            CheckUpdateButton.Content = T("Installer la mise à jour", "Install update");
+            CheckUpdateButton.Style = (Style)FindResource("PrimaryActionButton");
+        }
+        else
+        {
+            CheckUpdateButton.Content = T("Rechercher une mise à jour", "Check for updates");
+            CheckUpdateButton.Style = (Style)FindResource("SecondaryActionButton");
+        }
+        CheckUpdateButton.IsEnabled = !_updating;
+        UpdateInstallButton.IsEnabled = !_updating;
+        UpdateLaterButton.IsEnabled = !_updating;
+    }
+
     private async Task CheckForUpdateAsync(bool manual)
     {
         if (_updating || !Updater.IsConfigured) return;
@@ -215,13 +232,15 @@ public partial class MainWindow : FluentWindow
             _lastUpdateCheck = DateTime.Now;
             if (update == null)
             {
+                _update = null;
                 UpdateStatusText.Text = T($"À jour · vérifié à {_lastUpdateCheck:HH:mm}", $"Up to date · checked at {_lastUpdateCheck:HH:mm}");
                 return;
             }
             _update = update;
             UpdateStatusText.Text = T($"Version {update.DisplayVersion} disponible", $"Version {update.DisplayVersion} available");
             ShowNotice(T($"Twinlane {update.DisplayVersion} disponible", $"Twinlane {update.DisplayVersion} available"),
-                T("Mise à jour rapide avec redémarrage.", "Quick update with restart."), showUpdateButton: true);
+                T("Clique sur « Installer la mise à jour » pour télécharger et redémarrer.", "Click “Install update” to download and restart."),
+                showUpdateButton: true);
         }
         catch
         {
@@ -230,22 +249,31 @@ public partial class MainWindow : FluentWindow
         }
         finally
         {
-            if (manual) CheckUpdateButton.IsEnabled = true;
+            SyncUpdateButtonUi();
         }
     }
 
-    private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await CheckForUpdateAsync(manual: true);
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_update != null)
+            await InstallUpdateAsync();
+        else
+            await CheckForUpdateAsync(manual: true);
+    }
 
     private void ShowNotice(string title, string text, bool showUpdateButton)
     {
-        UpdateBar.Title = title;
-        UpdateBar.Message = text;
+        UpdateTitleText.Text = title;
+        UpdateMessageText.Text = text;
+        UpdateBarIcon.Symbol = showUpdateButton ? SymbolRegular.ArrowDownload20 : SymbolRegular.CheckmarkCircle20;
+        UpdateBarIcon.SetResourceReference(ForegroundProperty, showUpdateButton ? "AccentBrush" : "LiveGreen");
         UpdateButtons.Visibility = showUpdateButton ? Visibility.Visible : Visibility.Collapsed;
-        UpdateBar.IsOpen = true;
+        UpdateCloseButton.Visibility = showUpdateButton ? Visibility.Collapsed : Visibility.Visible;
+        UpdateBar.Visibility = Visibility.Visible;
         if (!showUpdateButton)
         {
             var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-            t.Tick += (_, _) => { t.Stop(); if (UpdateButtons.Visibility != Visibility.Visible) UpdateBar.IsOpen = false; };
+            t.Tick += (_, _) => { t.Stop(); if (UpdateButtons.Visibility != Visibility.Visible) UpdateBar.Visibility = Visibility.Collapsed; };
             t.Start();
         }
     }
@@ -254,28 +282,39 @@ public partial class MainWindow : FluentWindow
         ShowNotice(T($"Twinlane {Updater.CurrentVersionString}", $"Twinlane {Updater.CurrentVersionString}"),
             T("Mise à jour installée.", "Update installed."), showUpdateButton: false);
 
-    private async void UpdateInstall_Click(object sender, RoutedEventArgs e)
+    private async Task InstallUpdateAsync()
     {
-        if (_update == null) return;
+        if (_update == null || _updating) return;
         if (_engine.IsRunning)
         {
-            UpdateBar.Message = T("Coupe le direct avant de mettre à jour.", "Stop the stream before updating.");
+            var msg = T("Coupe le direct avant de mettre à jour.", "Stop the stream before updating.");
+            UpdateMessageText.Text = msg;
+            UpdateStatusText.Text = msg;
+            UpdateBar.Visibility = Visibility.Visible;
             return;
         }
         _updating = true;
-        UpdateInstallButton.IsEnabled = false;
-        var progress = new Progress<string>(m => UpdateBar.Message = m);
+        SyncUpdateButtonUi();
+        UpdateBar.Visibility = Visibility.Visible;
+        var progress = new Progress<string>(m =>
+        {
+            UpdateMessageText.Text = m;
+            UpdateStatusText.Text = m;
+        });
         try { await Updater.DownloadAndApplyAsync(_update, progress, () => ((App)Application.Current).ExitApp()); }
         catch (Exception ex)
         {
             Log.Error("Mise à jour échouée", ex);
-            UpdateBar.Message = ex.Message;
-            UpdateInstallButton.IsEnabled = true;
+            UpdateMessageText.Text = ex.Message;
+            UpdateStatusText.Text = ex.Message;
             _updating = false;
+            SyncUpdateButtonUi();
         }
     }
 
-    private void UpdateLater_Click(object sender, RoutedEventArgs e) => UpdateBar.IsOpen = false;
+    private async void UpdateInstall_Click(object sender, RoutedEventArgs e) => await InstallUpdateAsync();
+
+    private void UpdateLater_Click(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
 
     // --- Matériel (Tuiles radio d'écrans + Contrôle segmenté FPS + Audio) ---
 

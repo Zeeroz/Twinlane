@@ -95,16 +95,42 @@
         <StackPanel Grid.Row="1" Margin="20,0,20,0">
             <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10" IsClosable="True" Severity="Error"
                         Title="{l:Tr 'Erreur', 'Error'}" />
-            <ui:InfoBar x:Name="UpdateBar" Margin="0,0,0,10" IsClosable="True" Severity="Informational">
-                <StackPanel x:Name="UpdateButtons" Orientation="Horizontal" Margin="0,6,0,0">
-                    <Button x:Name="UpdateInstallButton" Style="{StaticResource PrimaryActionButton}"
-                            Height="28" Padding="12,0" FontSize="12"
-                            Content="{l:Tr 'Mettre à jour', 'Update'}" Click="UpdateInstall_Click" />
-                    <Button Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}"
-                            Height="28" Padding="10,0" FontSize="12"
-                            Content="{l:Tr 'Plus tard', 'Later'}" Click="UpdateLater_Click" />
-                </StackPanel>
-            </ui:InfoBar>
+            <Border x:Name="UpdateBar" Margin="0,0,0,10" Padding="14,10" CornerRadius="8"
+                    Background="{DynamicResource SurfaceBg}" BorderBrush="{DynamicResource SurfaceBorder}"
+                    BorderThickness="1" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:SymbolIcon x:Name="UpdateBarIcon" Grid.Column="0" Symbol="ArrowDownload20" FontSize="17"
+                                   Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock x:Name="UpdateTitleText" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ChalkText}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="UpdateMessageText" FontSize="12" Foreground="{DynamicResource MutedText}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel x:Name="UpdateButtons" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="UpdateInstallButton" Style="{StaticResource PrimaryActionButton}"
+                                    Height="28" Padding="12,0" FontSize="12"
+                                    Content="{l:Tr 'Installer la mise à jour', 'Install update'}" Click="UpdateInstall_Click" />
+                            <Button x:Name="UpdateLaterButton" Margin="6,0,0,0" Style="{StaticResource SecondaryActionButton}"
+                                    Height="28" Padding="10,0" FontSize="12"
+                                    Content="{l:Tr 'Plus tard', 'Later'}" Click="UpdateLater_Click" />
+                        </StackPanel>
+                        <Button x:Name="UpdateCloseButton" Margin="6,0,0,0" Style="{StaticResource TitleIconButton}"
+                                Width="28" Height="28" Visibility="Collapsed"
+                                ToolTip="{l:Tr 'Fermer', 'Close'}"
+                                AutomationProperties.Name="{l:Tr 'Fermer', 'Close'}"
+                                Click="UpdateLater_Click">
+                            <ui:SymbolIcon Symbol="Dismiss16" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </StackPanel>
 
         <!-- ==================== CONTENU PRINCIPAL ==================== -->
@@ -895,7 +921,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.3" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.4" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

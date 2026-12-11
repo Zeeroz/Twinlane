@@ -1,5 +1,9 @@
 # Journal des modifications
 
+## 0.1.0-preview.4
+
+- **Correction (mises à jour dans l’app)** : le bandeau de mise à jour (`ui:InfoBar`) masquait les boutons d’action dans WPF-UI. Le bandeau affiche désormais clairement **Installer la mise à jour** et **Plus tard**, et dans **Réglages → À propos**, le bouton **Rechercher une mise à jour** se transforme directement en bouton **Installer la mise à jour** dès qu’une version plus récente est détectée.
+
 ## 0.1.0-preview.3
 
 - **Correction (plugin OBS)** : corrige le crash d’OBS Studio (`0xc0000005` dans `WidgetInfo::ControlChanged`) lors du clic sur **Actualiser les PC / latence** dans les propriétés de la source `Twinlane (Direct GPU)`. Le bouton utilise maintenant `obs_properties_add_button2` avec mise à jour directe de la liste et du texte de statut via `obs_property_set_description`.
