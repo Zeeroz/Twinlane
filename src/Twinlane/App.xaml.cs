@@ -396,6 +396,9 @@ public partial class App : Application
             win.SetSettingsPage(false);
             Snap($"ui_{tag}_stream.png");
 
+            win.SetSettingsPage(true);
+            Snap($"ui_{tag}_stream_settings.png");
+
             win.SetRole(PcRole.Game);
             win.SetSettingsPage(true);
             Snap($"ui_{tag}_settings.png");

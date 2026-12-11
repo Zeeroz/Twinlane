@@ -87,6 +87,7 @@ public partial class MainWindow : FluentWindow
     private double _pulseWidth;
     private Storyboard? _pulseStoryboard;
     private bool _vbCableInstalled;
+    private bool _hiFiCableInstalled;
     private bool _lastLinkVbMissing;
     private readonly Dictionary<FrameworkElement, string> _appliedStyles = new();
     private readonly Dictionary<(FrameworkElement, DependencyProperty), string> _appliedBrushes = new();
@@ -938,8 +939,10 @@ public partial class MainWindow : FluentWindow
 
     private void RefreshVbCableStatus()
     {
-        using var dev = AudioDevices.FindVbCable();
-        _vbCableInstalled = dev != null;
+        using (var dev = AudioDevices.FindVbCable())
+            _vbCableInstalled = dev != null;
+        using (var hifi = AudioDevices.FindHiFiCable())
+            _hiFiCableInstalled = hifi != null;
     }
 
     // --- État de l'interface ---
@@ -1169,6 +1172,24 @@ public partial class MainWindow : FluentWindow
             VbCableProgress.Text = vbInstalled
                 ? T("Installé · micro du joueur acheminé vers Discord.", "Installed · player mic routed to Discord.")
                 : T("Facultatif. Fait arriver le micro du joueur dans Discord.", "Optional. Routes the player mic into Discord.");
+        }
+
+        // Composant Hi-Fi Cable (2e câble gratuit pour le son du jeu dans Discord)
+        bool hifiInstalled = _hiFiCableInstalled;
+        HiFiBadgeInstalled.Visibility = hifiInstalled ? Visibility.Visible : Visibility.Collapsed;
+        HiFiBadgeMissing.Visibility = hifiInstalled ? Visibility.Collapsed : Visibility.Visible;
+        SetStyleKey(HiFiCableInstallButton, hifiInstalled ? "SecondaryActionButton" : "PrimaryActionButton");
+        HiFiCableInstallButton.Content = hifiInstalled ? T("Réinstaller", "Reinstall") : T("Installer", "Install");
+        SetStyleKey(HiFiCableSettingsButton, hifiInstalled ? "SecondaryActionButton" : "PrimaryActionButton");
+        HiFiCableSettingsButton.Content = hifiInstalled ? T("Réinstaller", "Reinstall") : T("Installer", "Install");
+        if (HiFiCableInstallButton.IsEnabled)
+        {
+            HiFiCableProgress.Text = hifiInstalled
+                ? T("Installé · sélectionne « Hi-Fi Cable Input » dans Réglages.", "Installed · select “Hi-Fi Cable Input” in Settings.")
+                : T("Facultatif. 2e câble virtuel pour partager le son du jeu sur Discord sans OBS.", "Optional. 2nd virtual cable to share game audio in Discord without OBS.");
+            HiFiCableSettingsStatus.Text = hifiInstalled
+                ? T("Installé · choisis « Hi-Fi Cable Output » dans Discord", "Installed · pick “Hi-Fi Cable Output” in Discord")
+                : T("2e câble gratuit · sépare le son du jeu du micro", "Free 2nd cable · separates game audio from mic");
         }
 
         string micStatus = _link.MicReceiveStatus;
@@ -1453,6 +1474,73 @@ public partial class MainWindow : FluentWindow
         }
         catch (Exception ex) { Log.Error("VB-CABLE", ex); VbCableProgress.Text = ex.Message; }
         finally { VbCableInstallButton.IsEnabled = true; UpdateStreamPcState(); }
+    }
+
+    private async void HiFiCableInstall_Click(object sender, RoutedEventArgs e)
+    {
+        HideError();
+        HiFiCableInstallButton.IsEnabled = false;
+        HiFiCableSettingsButton.IsEnabled = false;
+        var progress = new Progress<string>(m =>
+        {
+            HiFiCableProgress.Text = m;
+            HiFiCableSettingsStatus.Text = m;
+        });
+        try
+        {
+            var result = await VbCableInstaller.InstallHiFiCableAsync(progress);
+            RefreshVbCableStatus();
+
+            // Recharge les périphériques et sélectionne automatiquement Hi-Fi Cable Input s'il vient d'apparaître.
+            _loading = true;
+            LoadAudioDevices();
+            string? autoSelectedId = null;
+            using (var hifi = AudioDevices.FindHiFiCable())
+            {
+                if (hifi != null && string.IsNullOrEmpty(_s.GameAudioOutputDeviceId))
+                {
+                    autoSelectedId = hifi.ID;
+                    _s.GameAudioOutputDeviceId = hifi.ID;
+                    _s.Save();
+                    if (GameAudioOutputCombo.ItemsSource is IEnumerable<AudioDeviceInfo> list)
+                        GameAudioOutputCombo.SelectedItem = list.FirstOrDefault(d => d.Id == hifi.ID);
+                }
+            }
+            _loading = false;
+
+            if (autoSelectedId != null)
+            {
+                ApplyLink();
+                UpdateGameAudioOutputSubtitle();
+            }
+
+            if (result == VbCableInstaller.Result.Installed)
+            {
+                string msg = autoSelectedId != null
+                    ? T("Hi-Fi Cable installé et sélectionné. Dans le partage Discord, choisis « Hi-Fi Cable Output ».",
+                        "Hi-Fi Cable installed and selected. In Discord screen share, pick “Hi-Fi Cable Output”.")
+                    : T("Hi-Fi Cable installé. Sélectionne « Hi-Fi Cable Input » puis « Hi-Fi Cable Output » dans Discord.",
+                        "Hi-Fi Cable installed. Select “Hi-Fi Cable Input” then “Hi-Fi Cable Output” in Discord.");
+                ShowNotice(T("Hi-Fi Cable installé", "Hi-Fi Cable installed"), msg, showUpdateButton: false);
+            }
+            else if (result == VbCableInstaller.Result.InstallerOpened)
+            {
+                string msg = T("Termine l’installation dans la fenêtre Hi-Fi Cable, puis clique sur Actualiser dans Réglages.",
+                               "Finish in the Hi-Fi Cable window, then click Refresh in Settings.");
+                ShowNotice(T("Installation de Hi-Fi Cable", "Hi-Fi Cable installation"), msg, showUpdateButton: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Hi-Fi Cable", ex);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            HiFiCableInstallButton.IsEnabled = true;
+            HiFiCableSettingsButton.IsEnabled = true;
+            UpdateStreamPcState();
+        }
     }
 
     private void Options_Toggled(object sender, RoutedEventArgs e)

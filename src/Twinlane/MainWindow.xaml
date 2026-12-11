@@ -564,7 +564,7 @@
                                 <Border Style="{StaticResource InnerDivider}" Margin="0,0,0,10" />
 
                                 <!-- Ligne 3 : VB-CABLE -->
-                                <StackPanel x:Name="VbCableRow" Margin="0,0,0,2">
+                                <StackPanel x:Name="VbCableRow" Margin="0,0,0,10">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -587,6 +587,36 @@
                                         <Button x:Name="VbCableInstallButton" Grid.Column="2" VerticalAlignment="Top"
                                                 Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
                                                 Content="{l:Tr 'Installer', 'Install'}" Click="VbCableInstall_Click" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Style="{StaticResource InnerDivider}" Margin="0,0,0,10" />
+
+                                <!-- Ligne 4 : Hi-Fi Cable (2e câble virtuel pour le son du jeu dans Discord) -->
+                                <StackPanel x:Name="HiFiCableRow" Margin="0,0,0,2">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                            <Border x:Name="HiFiBadgeInstalled" Width="20" Height="20" CornerRadius="10"
+                                                    Background="{DynamicResource LiveGreen}" Visibility="Collapsed">
+                                                <ui:SymbolIcon Symbol="Checkmark12" FontSize="11" Foreground="{DynamicResource CheckMarkFg}" />
+                                            </Border>
+                                            <Ellipse x:Name="HiFiBadgeMissing" Width="20" Height="20"
+                                                     Stroke="{DynamicResource FaintText}" StrokeThickness="1.5" StrokeDashArray="2.5 2.5" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                            <TextBlock Style="{StaticResource RowLabel}" TextTrimming="CharacterEllipsis"
+                                                       Text="{l:Tr 'Hi-Fi Cable (son du jeu Discord)', 'Hi-Fi Cable (Discord game audio)'}" />
+                                            <TextBlock x:Name="HiFiCableProgress" Margin="0,2,0,0" Style="{StaticResource Hint}"
+                                                       Text="{l:Tr 'Facultatif. 2e câble virtuel pour partager le son du jeu sur Discord sans OBS.', 'Optional. 2nd virtual cable to share game audio in Discord without OBS.'}" />
+                                        </StackPanel>
+                                        <Button x:Name="HiFiCableInstallButton" Grid.Column="2" VerticalAlignment="Top"
+                                                Style="{StaticResource PrimaryActionButton}" Height="28" Padding="12,0" FontSize="12"
+                                                Content="{l:Tr 'Installer', 'Install'}" Click="HiFiCableInstall_Click" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -984,7 +1014,7 @@
                                                   AutomationProperties.Name="{l:Tr 'Sortie du micro joueur', 'Player mic output'}" />
                                     </Grid>
                                 </Border>
-                                <Border Style="{StaticResource SettingsRowBottom}">
+                                <Border Style="{StaticResource SettingsRowMid}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -1002,6 +1032,23 @@
                                                   AutomationProperties.Name="{l:Tr 'Son du jeu vers Discord', 'Game audio to Discord'}" />
                                     </Grid>
                                 </Border>
+                                <Border Style="{StaticResource SettingsRowBottom}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="VB-Audio Hi-Fi Cable" />
+                                            <TextBlock x:Name="HiFiCableSettingsStatus" Style="{StaticResource SettingsRowSub}"
+                                                       Text="{l:Tr '2e câble gratuit · sépare le son du jeu du micro', 'Free 2nd cable · separates game audio from mic'}" />
+                                        </StackPanel>
+                                        <Button x:Name="HiFiCableSettingsButton" Grid.Column="2" VerticalAlignment="Center"
+                                                Style="{StaticResource PrimaryActionButton}" Height="30" Padding="12,0" FontSize="12"
+                                                Content="{l:Tr 'Installer', 'Install'}" Click="HiFiCableInstall_Click" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </StackPanel>
 
@@ -1016,7 +1063,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.11" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.12" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>

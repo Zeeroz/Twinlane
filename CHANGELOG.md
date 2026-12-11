@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.1.0-preview.12
+
+- **Installation en 1 clic de VB-Audio Hi-Fi Cable (2e câble virtuel gratuit)** :
+  - Nouveau bouton **Installer** pour **VB-Audio Hi-Fi Cable** dans **PC de stream → Composants** et directement dans **Réglages → Périphériques audio** (juste sous *Son du jeu vers Discord*).
+  - Téléchargement depuis le CDN officiel HTTPS de VB-Audio, vérification de la signature Authenticode (`Vincent Burel`), installation automatique puis **sélection automatique** de `Hi-Fi Cable Input` pour le son du jeu vers Discord.
+  - Empêche `FindVbCable()` de confondre `Hi-Fi Cable Input` avec `CABLE Input` afin de garder micro (`VB-CABLE`) et son du jeu (`Hi-Fi Cable`) parfaitement séparés.
+
 ## 0.1.0-preview.11
 
 - **Corrections performances & fuite mémoire (PC de stream)** :

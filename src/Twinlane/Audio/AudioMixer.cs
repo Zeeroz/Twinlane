@@ -38,7 +38,7 @@ public static class AudioDevices
         return list;
     }
 
-    /// <summary>L'entrée du câble virtuel VB-CABLE (« CABLE Input »), ou null s'il n'est pas installé.</summary>
+    /// <summary>L'entrée du câble virtuel VB-CABLE (« CABLE Input », hors Hi-Fi Cable), ou null s'il n'est pas installé.</summary>
     internal static MMDevice? FindVbCable()
     {
         try
@@ -47,8 +47,31 @@ public static class AudioDevices
             MMDevice? found = null;
             foreach (var d in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
-                if (found == null && d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)) found = d;
-                else d.Dispose();
+                if (found == null
+                    && d.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)
+                    && !d.FriendlyName.Contains("Hi-Fi", StringComparison.OrdinalIgnoreCase))
+                    found = d;
+                else
+                    d.Dispose();
+            }
+            return found;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>L'entrée du 2e câble virtuel VB-Audio Hi-Fi Cable (« Hi-Fi Cable Input »), ou null s'il n'est pas installé.</summary>
+    internal static MMDevice? FindHiFiCable()
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            MMDevice? found = null;
+            foreach (var d in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                if (found == null && d.FriendlyName.Contains("Hi-Fi Cable Input", StringComparison.OrdinalIgnoreCase))
+                    found = d;
+                else
+                    d.Dispose();
             }
             return found;
         }

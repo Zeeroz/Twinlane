@@ -26,7 +26,9 @@ internal static class VbCableInstaller
 {
     public const string PageUrl = "https://vb-audio.com/Cable/";
     private const string FallbackZipUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip";
+    private const string HiFiFallbackZipUrl = "https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip";
     private static readonly Regex ZipLink = new(@"https://download\.vb-audio\.com/Download_CABLE/VBCABLE_Driver_Pack\d+\.zip", RegexOptions.IgnoreCase);
+    private static readonly Regex HiFiZipFile = new(@"HiFiCableAsioBridgeSetup_v\d+\.zip", RegexOptions.IgnoreCase);
 
     public enum Result { Installed, InstallerOpened, Cancelled }
 
@@ -79,6 +81,65 @@ internal static class VbCableInstaller
         }
     }
 
+    /// <summary>Télécharge, vérifie la signature VB-Audio et installe le 2e câble gratuit Hi-Fi Cable.</summary>
+    public static async Task<Result> InstallHiFiCableAsync(IProgress<string> progress, CancellationToken ct = default)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Twinlane");
+
+        progress.Report(T("Téléchargement de Hi-Fi Cable…", "Downloading Hi-Fi Cable…"));
+        string zipUrl = HiFiFallbackZipUrl;
+        try
+        {
+            var page = await http.GetStringAsync(PageUrl, ct);
+            var m = HiFiZipFile.Match(page);
+            if (m.Success) zipUrl = "https://download.vb-audio.com/Download_CABLE/" + m.Value;
+        }
+        catch when (!ct.IsCancellationRequested) { /* page indisponible : lien connu */ }
+
+        var dir = Path.Combine(Path.GetTempPath(), "Twinlane", "hificable-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        var zip = Path.Combine(dir, "hifi.zip");
+        try
+        {
+            await using var s = await http.GetStreamAsync(zipUrl, ct);
+            await using var f = File.Create(zip);
+            await s.CopyToAsync(f, ct);
+        }
+        catch when (!ct.IsCancellationRequested && zipUrl != HiFiFallbackZipUrl)
+        {
+            await using var s = await http.GetStreamAsync(HiFiFallbackZipUrl, ct);
+            await using var f = File.Create(zip);
+            await s.CopyToAsync(f, ct);
+            zipUrl = HiFiFallbackZipUrl;
+        }
+
+        var extract = Path.Combine(dir, "pack");
+        ZipFile.ExtractToDirectory(zip, extract);
+        Log.Info("Hi-Fi Cable : paquet " + zipUrl);
+        var setup = Directory.GetFiles(extract, "HiFiCable*Setup*.exe", SearchOption.AllDirectories).FirstOrDefault()
+                 ?? Directory.GetFiles(extract, "*.exe", SearchOption.AllDirectories).FirstOrDefault()
+                 ?? throw new InvalidOperationException(T("Programme d'installation introuvable dans le paquet Hi-Fi Cable.", "Installer not found inside the Hi-Fi Cable package."));
+
+        progress.Report(T("Vérification de la signature…", "Checking the signature…"));
+        VerifySignature(setup);
+
+        progress.Report(T("Installation de Hi-Fi Cable (accepte la demande de Windows)…", "Installing Hi-Fi Cable (accept the Windows prompt)…"));
+        try
+        {
+            if (await RunElevatedAsync(setup, "-i -h", ct) && await WaitForHiFiCableAsync(TimeSpan.FromSeconds(15), ct))
+                return Result.Installed;
+
+            progress.Report(T("Clique sur « Install » dans la fenêtre Hi-Fi Cable…", "Click “Install” in the Hi-Fi Cable window…"));
+            await RunElevatedAsync(setup, "", ct);
+            return await WaitForHiFiCableAsync(TimeSpan.FromSeconds(10), ct) ? Result.Installed : Result.InstallerOpened;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return Result.Cancelled;
+        }
+    }
+
     private static string? PickSetup(string folder)
     {
         var exes = Directory.GetFiles(folder, "VBCABLE_Setup*.exe", SearchOption.AllDirectories);
@@ -112,6 +173,17 @@ internal static class VbCableInstaller
         while (sw.Elapsed < timeout)
         {
             using (var d = AudioDevices.FindVbCable()) if (d != null) return true;
+            await Task.Delay(1000, ct);
+        }
+        return false;
+    }
+
+    private static async Task<bool> WaitForHiFiCableAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            using (var d = AudioDevices.FindHiFiCable()) if (d != null) return true;
             await Task.Delay(1000, ct);
         }
         return false;
