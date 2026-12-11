@@ -93,7 +93,7 @@ public sealed class LinkService : IDisposable
         if (want && _receiver == null)
         {
             _receiver = new AudioLinkReceiver(LinkDiscovery.AudioPort, AudioDevices.Resolve(_s.ReturnDeviceId, capture: false), "Twinlane retour audio");
-            Log.Info($"Retour audio : lecture sur « {_receiver.DeviceName ?? "aucune sortie"} »" + (_receiver.Error != null ? " ; erreur " + _receiver.Error : ""));
+            Log.Info($"Retour audio : lecture sur « {_receiver.DeviceName ?? "aucune sortie"} » ({_receiver.OutputSampleRate} Hz)" + (_receiver.Error != null ? " ; erreur " + _receiver.Error : ""));
             _receiverDevice = _s.ReturnDeviceId;
         }
         if (_receiver != null) _receiver.Volume = (float)_s.ReturnVolume;
@@ -142,9 +142,9 @@ public sealed class LinkService : IDisposable
             else
             {
                 _vbCableMissingLogged = false;
-                Log.Info($"Micro du joueur : lecture dans « {device.FriendlyName} »");
                 _micReceiver = new AudioLinkReceiver(LinkDiscovery.MicPort, device, "Twinlane micro du PC de jeu");
                 _micReceiverDevice = _s.MicOutputDeviceId;
+                Log.Info($"Micro du joueur : lecture dans « {device.FriendlyName} » ({_micReceiver.OutputSampleRate} Hz)" + (_micReceiver.Error != null ? " ; erreur " + _micReceiver.Error : ""));
             }
         }
         if (!want)
@@ -174,7 +174,7 @@ public sealed class LinkService : IDisposable
             {
                 _gameAudioReceiver = new AudioLinkReceiver(LinkDiscovery.GameAudioPort, device, "Twinlane son du jeu → Discord");
                 _gameAudioReceiverDevice = _s.GameAudioOutputDeviceId;
-                Log.Info($"Son du jeu → câble virtuel : lecture dans « {device.FriendlyName} »" + (_gameAudioReceiver.Error != null ? " ; erreur " + _gameAudioReceiver.Error : ""));
+                Log.Info($"Son du jeu → câble virtuel : lecture dans « {device.FriendlyName} » ({_gameAudioReceiver.OutputSampleRate} Hz)" + (_gameAudioReceiver.Error != null ? " ; erreur " + _gameAudioReceiver.Error : ""));
             }
             else
             {
@@ -394,7 +394,7 @@ public sealed class LinkService : IDisposable
         if (g != null)
         {
             parts.Add(g.Receiving
-                ? $"jeuRx {g.LatencyMs:0.0} ms (buf {g.FillMs:0.0}/{g.BufferMs:0.0} ms, {g.Underruns} coup.)"
+                ? $"jeuRx {g.LatencyMs:0.0} ms (buf {g.FillMs:0.0}/{g.BufferMs:0.0} ms, {g.OutputSampleRate} Hz, {g.Underruns} coup., {g.DriftSkips} dérives)"
                 : "jeuRx inactif");
         }
         var s = _sender;

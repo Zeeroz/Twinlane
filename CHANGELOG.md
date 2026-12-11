@@ -1,5 +1,13 @@
 # Journal des modifications
 
+## 0.1.0-preview.13
+
+- **Correction des grésillements audio (Hi-Fi Cable, VB-CABLE et retour audio)** :
+  - `AudioLinkReceiver` ouvre désormais la sortie WASAPI à sa **fréquence native** (`44,1 / 48 / 96 kHz`) au lieu de forcer `48 kHz` à travers le rééchantillonneur DMO Windows (qui provoquait des coupures en boucle dès que Hi-Fi Cable était à 44,1 ou 96 kHz).
+  - Passe les câbles virtuels (`Hi-Fi Cable`, `VB-CABLE`, `VoiceMeeter`) en mode partagé piloté par horloge à **25 ms** (au lieu de `event-sync` à 10 ms) avec une marge tampon minimale garantissant qu’un appel WASAPI ne vide jamais le tampon à zéro.
+  - Remplace les sauts brusques d’horloge (`DriftSkips`) par une **compensation douce ASRC (±0,15 %, inaudible)** + fondus de 32 échantillons en cas de micro-coupure réseau : zéro clic, zéro grésillement.
+  - Journalise la fréquence native (`Hz`) et les statistiques complètes du flux `jeuRx` en télémétrie.
+
 ## 0.1.0-preview.12
 
 - **Installation en 1 clic de VB-Audio Hi-Fi Cable (2e câble virtuel gratuit)** :
