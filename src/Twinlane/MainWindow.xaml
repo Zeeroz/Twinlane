@@ -895,7 +895,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.1" />
+                                        <TextBlock x:Name="AppVersionRun" Style="{StaticResource SettingsRowLabel}" Text="Twinlane 0.1.0-preview.2" />
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowSub}"
                                                    Text="{l:Tr 'À jour', 'Up to date'}" />
                                     </StackPanel>
