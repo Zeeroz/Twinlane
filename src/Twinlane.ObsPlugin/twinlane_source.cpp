@@ -70,7 +70,7 @@ gs_texture_t *createOfflineTexture() {
     DeleteObject(bgBrush);
 
     // Carte centrale #222226 avec bordure #34343A
-    const int cw = 660, ch = 220;
+    const int cw = 720, ch = 216;
     const int cx = (static_cast<int>(kOfflineTexWidth) - cw) / 2;
     const int cy = (static_cast<int>(kOfflineTexHeight) - ch) / 2;
     HBRUSH cardBrush = CreateSolidBrush(RGB(34, 34, 38));
@@ -84,7 +84,7 @@ gs_texture_t *createOfflineTexture() {
     DeleteObject(cardPen);
 
     // Marque Twinlane (deux carrés entrelacés + point orange #FF6A3D)
-    const int iconX = cx + cw / 2 - 22;
+    const int iconX = cx + cw / 2 - 20;
     const int iconY = cy + 32;
     HPEN whitePen = CreatePen(PS_SOLID, 3, RGB(240, 240, 244));
     HGDIOBJ prevBrush = SelectObject(memDc, GetStockObject(NULL_BRUSH));
@@ -107,16 +107,16 @@ gs_texture_t *createOfflineTexture() {
                                   ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     HGDIOBJ oldFont = SelectObject(memDc, titleFont);
     SetTextColor(memDc, RGB(255, 255, 255));
-    RECT rTitle{cx + 24, cy + 86, cx + cw - 24, cy + 132};
+    RECT rTitle{cx + 32, cy + 84, cx + cw - 32, cy + 130};
     DrawTextW(memDc, L"Twinlane — Flux coupé", -1, &rTitle, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    HFONT subFont = CreateFontW(-21, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT subFont = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                 ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     SelectObject(memDc, subFont);
     SetTextColor(memDc, RGB(168, 168, 176));
-    RECT rSub{cx + 24, cy + 138, cx + cw - 24, cy + 178};
-    DrawTextW(memDc, L"En attente du PC de jeu… reprise automatique dès le retour du direct", -1, &rSub,
+    RECT rSub{cx + 32, cy + 136, cx + cw - 32, cy + 176};
+    DrawTextW(memDc, L"En attente du PC de jeu · reprise automatique", -1, &rSub,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(memDc, oldFont);

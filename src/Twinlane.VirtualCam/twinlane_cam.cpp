@@ -235,8 +235,8 @@ void buildOfflineCardNv12(uint32_t w, uint32_t h, std::vector<uint8_t> &outNv12)
     DeleteObject(bgBrush);
 
     double scale = h / 720.0;
-    int cw = static_cast<int>(640 * scale);
-    int ch = static_cast<int>(210 * scale);
+    int cw = static_cast<int>(700 * scale);
+    int ch = static_cast<int>(216 * scale);
     int cx = (static_cast<int>(w) - cw) / 2;
     int cy = (static_cast<int>(h) - ch) / 2;
 

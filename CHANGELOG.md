@@ -1,5 +1,9 @@
 # Journal des modifications
 
+## 0.1.0-preview.8
+
+- **Correction visuelle (plugin OBS & caméra virtuelle)** : élargit la carte « Flux coupé » et raccourcit le sous-titre (*« En attente du PC de jeu · reprise automatique »*) pour qu’aucune lettre ne soit rognée sur les bords.
+
 ## 0.1.0-preview.7
 
 - **Caméra virtuelle DirectShow (`Twinlane Camera`)** :
