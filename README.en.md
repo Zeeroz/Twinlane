@@ -27,7 +27,9 @@ Both PCs should be on the same local network (Gigabit Ethernet recommended; UDP 
 
 - **Streaming PC audio in your gaming headset**: keep **Share audio** on in **Streaming PC** and **Stream PC return** on in **Gaming PC**. OBS Studio is automatically excluded so game audio never echoes back.
 - **Gaming PC microphone in Discord (streaming PC)**: click **Install** next to **VB-CABLE** in **Components**, then pick **CABLE Output** as your microphone in Discord.
+- **Virtual camera for Discord without OBS (`Twinlane Camera`)**: click **Install** next to **Twinlane Camera (Discord)** in **Components**, then pick **Twinlane Camera** in Discord, browsers, or Zoom (automatic LAN discovery, D3D11VA hardware decode, **0% CPU/GPU** when closed).
 - **Per-app audio filter (gaming PC)**: in **Settings → Audio devices → Captured apps**, list one or more apps (e.g. `cs2.exe, spotify.exe`) to capture only those apps via WASAPI process-tree loopback (auto-reconnects if the app restarts). Unplugged or blocked audio devices never stop the stream and retry automatically every 2 s.
+- **Firewall & diagnostics**: in **Settings → Troubleshooting**, **Firewall** opens UDP ports `47810–47812` and `47816` in one click (Private & Public networks), and **Detailed telemetry** logs CPU, GPU, latency, network, and audio metrics every 5 s.
 
 ## CLI remote control (Stream Deck / shortcuts)
 
@@ -55,7 +57,7 @@ Streaming PC : Native C++20 OBS plugin (twinlane-obs.dll)
 
 ## Building and testing
 
-Requirements: Windows 10/11 x64, [.NET 10 SDK](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compiles `twinlane-obs.dll` and `twinlane-nvenc.dll`), and optionally [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+Requirements: Windows 10/11 x64, [.NET 10 SDK](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compiles `twinlane-obs.dll`, `twinlane-nvenc.dll`, and `twinlane-cam.dll`), and optionally [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
 git clone https://github.com/Zeeroz/Twinlane.git

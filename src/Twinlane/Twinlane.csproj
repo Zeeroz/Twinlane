@@ -15,7 +15,7 @@
     <RootNamespace>Twinlane</RootNamespace>
     <ApplicationIcon>Assets\twinlane.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0-preview.6</Version>
+    <Version>0.1.0-preview.7</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Twinlane</Product>
     <Description>Diffuse l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3 ms), sans carte d'acquisition.</Description>
@@ -40,6 +40,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Assets\native\twinlane-nvenc.dll" Condition="Exists('Assets\native\twinlane-nvenc.dll')">
       <LogicalName>Twinlane.Assets.native.twinlane-nvenc.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Assets\native\twinlane-cam.dll" Condition="Exists('Assets\native\twinlane-cam.dll')">
+      <LogicalName>Twinlane.Assets.native.twinlane-cam.dll</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 

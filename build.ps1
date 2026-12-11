@@ -33,6 +33,8 @@ $pluginDll = Join-Path $pluginAssetDir "twinlane-obs.dll"
 $nvencSrc = Join-Path $root "src\Twinlane.Nvenc\nvenc_wrapper.cpp"
 $nvencAssetDir = Join-Path $root "src\Twinlane\Assets\native"
 $nvencDll = Join-Path $nvencAssetDir "twinlane-nvenc.dll"
+$vcamSrc = Join-Path $root "src\Twinlane.VirtualCam"
+$vcamDll = Join-Path $nvencAssetDir "twinlane-cam.dll"
 
 # 1. Compile les bibliothèques natives C++ (plugin OBS Zero-Copy + encodeur NVENC direct) si Zig est disponible.
 $zig = (Get-Command zig -ErrorAction SilentlyContinue).Source
@@ -63,6 +65,19 @@ if ($zig -and (Test-Path $nvencSrc)) {
         $nvencSrc -o $nvencDll
     if ($LASTEXITCODE -ne 0) { throw "La compilation de twinlane-nvenc.dll a échoué." }
     Write-Host "OK -> $nvencDll ($([Math]::Round((Get-Item $nvencDll).Length / 1KB)) Ko)"
+}
+if ($zig -and (Test-Path $vcamSrc)) {
+    Write-Host "Compilation de la caméra virtuelle DirectShow (Twinlane Camera)..."
+    New-Item -ItemType Directory -Force -Path $nvencAssetDir | Out-Null
+    & $zig c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -shared `
+        -DSIO_UDP_CONNRESET=0x9800000C `
+        (Join-Path $vcamSrc "nv12_decoder.cpp") `
+        (Join-Path $vcamSrc "twinlane_cam.cpp") `
+        (Join-Path $vcamSrc "twinlane_cam.def") `
+        -ld3d11 -ldxgi -lmfplat -lmfuuid -lole32 -loleaut32 -luuid -lws2_32 -lgdi32 -luser32 -ladvapi32 `
+        -o $vcamDll
+    if ($LASTEXITCODE -ne 0) { throw "La compilation de twinlane-cam.dll a échoué." }
+    Write-Host "OK -> $vcamDll ($([Math]::Round((Get-Item $vcamDll).Length / 1KB)) Ko)"
 }
 
 # Version : paramètre (ex. étiquette git v0.1.0-preview.1), sinon celle du .csproj.

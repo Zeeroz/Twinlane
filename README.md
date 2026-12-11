@@ -27,7 +27,9 @@ Les deux PC doivent être sur le même réseau local (Ethernet gigabit recommand
 
 - **Son du PC de stream dans le casque du joueur** : laissez **Partager le son** actif sur le PC de stream et **Retour du PC de stream** activé sur le PC de jeu. Le processus OBS est exclu automatiquement de la capture afin d’éviter tout écho du jeu.
 - **Micro du joueur dans Discord (PC de stream)** : cliquez sur **Installer** face à **VB-CABLE** dans la carte **Composants** (PC de stream), puis sélectionnez **CABLE Output** comme microphone dans Discord.
+- **Caméra virtuelle pour Discord sans OBS (`Twinlane Camera`)** : cliquez sur **Installer** face à **Twinlane Camera (Discord)** dans **Composants**, puis sélectionnez **Twinlane Camera** dans Discord, un navigateur ou Zoom (détection LAN automatique, décodage matériel D3D11VA, **0 % CPU/GPU** tant que la caméra est fermée).
 - **Filtrage audio par application (PC de jeu)** : dans **Réglages → Périphériques audio → Applications audio**, indiquez une ou plusieurs applications (ex. `cs2.exe, spotify.exe`) pour ne capturer que leur son (reconnexion automatique si le jeu redémarre). Si un micro est débranché ou bloqué, le direct continue en silence et se reconnecte automatiquement toutes les 2 secondes.
+- **Pare-feu et diagnostic** : dans **Réglages → Dépannage**, le bouton **Pare-feu** autorise en un clic les ports UDP `47810–47812` et `47816` (réseaux privés et publics), et **Journal détaillé** enregistre toutes les 5 s les métriques CPU, GPU, latence, réseau et audio.
 
 ## Contrôle en ligne de commande (Stream Deck / raccourcis)
 
@@ -57,7 +59,7 @@ Sur NVIDIA, Twinlane pilote directement `nvEncodeAPI64.dll` en mode ultra-basse 
 
 ## Compiler et tester
 
-Prérequis : Windows 10/11 x64, [SDK .NET 10](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compile les bibliothèques natives C++20 `twinlane-obs.dll` et `twinlane-nvenc.dll`), et [Inno Setup 6](https://jrsoftware.org/isinfo.php) pour générer l’installeur.
+Prérequis : Windows 10/11 x64, [SDK .NET 10](https://dotnet.microsoft.com/), [Zig 0.17+](https://ziglang.org/) (compile les bibliothèques natives C++20 `twinlane-obs.dll`, `twinlane-nvenc.dll` et `twinlane-cam.dll`), et [Inno Setup 6](https://jrsoftware.org/isinfo.php) pour générer l’installeur.
 
 ```powershell
 git clone https://github.com/Zeeroz/Twinlane.git

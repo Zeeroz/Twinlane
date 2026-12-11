@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.1.0-preview.7
+
+- **Caméra virtuelle DirectShow (`Twinlane Camera`)** :
+  - Nouveau module natif `twinlane-cam.dll` (COM DirectShow, aucun pilote kernel) installable en 1 clic dans **PC de stream → Composants**.
+  - Détectée directement comme une caméra / carte d’acquisition dans **Discord, Chrome/Edge, Zoom, Teams et OBS** (formats NV12 / YUY2 / RGB32 jusqu’en 1080p60).
+  - Découverte LAN automatique du PC de jeu, décodage matériel Media Foundation D3D11VA, écran *« En attente du PC de jeu… »* hors ligne, fonctionne en parallèle d’OBS ou même quand OBS est fermé (**0 % CPU/GPU** tant qu’aucune appli n’ouvre la caméra).
+
 ## 0.1.0-preview.6
 
 - **Plugin OBS — reconnexion instantanée & écran « Flux coupé »** :

@@ -617,6 +617,68 @@ public partial class MainWindow : FluentWindow
                 InstallPluginMoreButton.IsEnabled = false;
                 break;
         }
+
+        RefreshVirtualCamStatus();
+    }
+
+    private void RefreshVirtualCamStatus()
+    {
+        var state = VirtualCamInstaller.GetState();
+        bool installed = state == VirtualCamState.Installed;
+        VcamBadgeInstalled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+        VcamBadgeMissing.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+
+        switch (state)
+        {
+            case VirtualCamState.Installed:
+                VcamInstallButton.Style = (Style)FindResource("SecondaryActionButton");
+                VcamInstallButton.Content = T("Réinstaller", "Reinstall");
+                VcamInstallButton.IsEnabled = true;
+                VcamStatusText.Text = T("Installée · choisis « Twinlane Camera » dans Discord", "Installed · select “Twinlane Camera” in Discord");
+                break;
+            case VirtualCamState.Outdated:
+                VcamInstallButton.Style = (Style)FindResource("PrimaryActionButton");
+                VcamInstallButton.Content = T("Mettre à jour", "Update");
+                VcamInstallButton.IsEnabled = true;
+                VcamStatusText.Text = T("Mise à jour disponible", "Update available");
+                break;
+            case VirtualCamState.NotInstalled:
+                VcamInstallButton.Style = (Style)FindResource("PrimaryActionButton");
+                VcamInstallButton.Content = T("Installer", "Install");
+                VcamInstallButton.IsEnabled = true;
+                VcamStatusText.Text = T("Facultatif. Caméra virtuelle directe pour Discord, sans OBS.", "Optional. Direct virtual camera for Discord, without OBS.");
+                break;
+            default:
+                VcamInstallButton.Style = (Style)FindResource("SecondaryActionButton");
+                VcamInstallButton.Content = T("Indisponible", "Unavailable");
+                VcamInstallButton.IsEnabled = false;
+                VcamStatusText.Text = T("Absente de cette build", "Not bundled in this build");
+                break;
+        }
+    }
+
+    private async void VcamInstall_Click(object sender, RoutedEventArgs e)
+    {
+        VcamInstallButton.IsEnabled = false;
+        VcamStatusText.Text = T("Installation…", "Installing…");
+        try
+        {
+            bool ok = await VirtualCamInstaller.InstallAsync();
+            RefreshVirtualCamStatus();
+            if (ok)
+            {
+                ShowNotice(T("Twinlane Camera installée", "Twinlane Camera installed"),
+                    T("Dans Discord : Paramètres → Voix et vidéo → Caméra → « Twinlane Camera » (redémarre Discord si déjà ouvert).",
+                      "In Discord: Settings → Voice & Video → Camera → “Twinlane Camera” (restart Discord if already open)."),
+                    showUpdateButton: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Installation Twinlane Camera", ex);
+            ShowError(ex.Message);
+            RefreshVirtualCamStatus();
+        }
     }
 
     private async void ObsPluginInstall_Click(object sender, RoutedEventArgs e)
