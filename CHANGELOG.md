@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.1.0-preview.9
+
+- **Correction (Twinlane Camera)** :
+  - Ignore les décodeurs Media Foundation asynchrones (`MF_TRANSFORM_ASYNC`) qui empêchaient `twinlane-cam.dll` de décoder les images H.264/HEVC en mode synchrone, et gère correctement l’ouverture `IMFDXGIBuffer` + `MF_MT_MINIMUM_DISPLAY_APERTURE`.
+  - Contourne le blocage du broadcast UDP `47810` dans `Discord.exe` grâce au relais local `game-peer.txt` écrit par Twinlane dès qu’un PC de jeu est vu sur le LAN (l’abonnement UDP sortant vers `:47816` traverse le pare-feu Windows automatiquement).
+  - Ajoute un journal dédié `twinlane-cam.log` dans `%AppData%\Twinlane\logs\` pour diagnostiquer instantanément la connexion et le décodage côté caméra virtuelle.
+
 ## 0.1.0-preview.8
 
 - **Correction visuelle (plugin OBS & caméra virtuelle)** : élargit la carte « Flux coupé » et raccourcit le sous-titre (*« En attente du PC de jeu · reprise automatique »*) pour qu’aucune lettre ne soit rognée sur les bords.

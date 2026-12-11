@@ -8,6 +8,7 @@
 #include <mferror.h>
 #include <mftransform.h>
 #include <codecapi.h>
+#include <algorithm>
 #include <cstring>
 
 namespace twinlane {
@@ -24,6 +25,7 @@ constexpr GUID kMFTCategoryVideoDecoder = {0xD6C02D4B, 0x6833, 0x45B4, {0x97, 0x
 constexpr GUID kMFAttrD3D11Aware = {0x206B4FC8, 0xFCF9, 0x4C51, {0xAF, 0xE3, 0x97, 0x64, 0x36, 0x9E, 0x33, 0xA0}};
 constexpr GUID kMFAttrLowLatency = {0x9C27891A, 0xED7A, 0x40E1, {0x88, 0xE8, 0xB2, 0x27, 0x27, 0xA0, 0x24, 0xEE}};
 constexpr GUID kMFAttrFrameSize = {0x1652C33D, 0xD6B2, 0x4012, {0xB8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xA3, 0x7D}};
+constexpr GUID kMFAttrMinDisplayAperture = {0x6A4CB88E, 0xC8F7, 0x4C9B, {0x9A, 0x8F, 0xC8, 0x5D, 0x12, 0xF9, 0x70, 0xAF}};
 
 constexpr GUID kIidIMFDXGIBuffer = {0xE7174CFA, 0x1C9E, 0x48B1, {0x88, 0x66, 0x62, 0x62, 0x26, 0xBF, 0xC2, 0x58}};
 constexpr GUID kIidIMF2DBuffer = {0x7DC9D5F9, 0x9ED9, 0x44EC, {0x9B, 0xBF, 0x06, 0x00, 0xBB, 0x58, 0x9F, 0xBB}};
@@ -112,12 +114,58 @@ bool Nv12Decoder::ensureMft(FlVideoCodec codec) {
     MFT_REGISTER_TYPE_INFO outInfo{MFMediaType_Video, kMFVideoFormatNV12};
     IMFActivate **activates = nullptr;
     UINT32 count = 0;
-    UINT32 flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+    // Uniquement des MFT synchrones (inclut les décodeurs Microsoft D3D11VA H.264/HEVC/AV1).
+    UINT32 flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+
+    auto tryActivate = [&](IMFTransform *cand) -> bool {
+        if (!cand) return false;
+        bool hw = false;
+        IMFAttributes *attrs = nullptr;
+        if (SUCCEEDED(cand->GetAttributes(&attrs)) && attrs) {
+            UINT32 isAsync = 0;
+            if (SUCCEEDED(attrs->GetUINT32(MF_TRANSFORM_ASYNC, &isAsync)) && isAsync) {
+                attrs->Release();
+                return false;
+            }
+            attrs->SetUINT32(kMFAttrLowLatency, 1);
+            UINT32 d3dAware = 0;
+            if (dxgiMgr_ && SUCCEEDED(attrs->GetUINT32(kMFAttrD3D11Aware, &d3dAware)) && d3dAware) {
+                if (SUCCEEDED(cand->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(dxgiMgr_)))) {
+                    hw = true;
+                }
+            }
+            attrs->Release();
+        }
+
+        IMFMediaType *inType = nullptr;
+        if (FAILED(MFCreateMediaType(&inType)) || !inType) return false;
+        inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        inType->SetGUID(MF_MT_SUBTYPE, subtype);
+        HRESULT hr = cand->SetInputType(0, inType, 0);
+        inType->Release();
+        if (FAILED(hr)) return false;
+
+        mft_ = cand;
+        if (!configureOutputType()) {
+            mft_ = nullptr;
+            return false;
+        }
+        mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+        mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+        activeCodec_ = codec;
+        hwAccel_ = hw;
+        return true;
+    };
 
     if (SUCCEEDED(MFTEnumEx(kMFTCategoryVideoDecoder, flags, &inInfo, &outInfo, &activates, &count))) {
         for (UINT32 i = 0; i < count; ++i) {
             if (!mft_) {
-                activates[i]->ActivateObject(__uuidof(IMFTransform), reinterpret_cast<void **>(&mft_));
+                IMFTransform *cand = nullptr;
+                if (SUCCEEDED(activates[i]->ActivateObject(__uuidof(IMFTransform), reinterpret_cast<void **>(&cand))) && cand) {
+                    if (!tryActivate(cand)) {
+                        cand->Release();
+                    }
+                }
             }
             activates[i]->Release();
         }
@@ -125,51 +173,16 @@ bool Nv12Decoder::ensureMft(FlVideoCodec codec) {
     }
 
     if (!mft_ && codec == FlVideoCodec::H264) {
-        CoCreateInstance(kClsidH264Dec, nullptr, CLSCTX_INPROC_SERVER,
-                         __uuidof(IMFTransform), reinterpret_cast<void **>(&mft_));
-    }
-    if (!mft_) return false;
-
-    IMFAttributes *attrs = nullptr;
-    if (SUCCEEDED(mft_->GetAttributes(&attrs)) && attrs) {
-        UINT32 isAsync = 0;
-        if (SUCCEEDED(attrs->GetUINT32(MF_TRANSFORM_ASYNC, &isAsync)) && isAsync) {
-            attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
-        }
-        attrs->SetUINT32(kMFAttrLowLatency, TRUE);
-        UINT32 d3dAware = 0;
-        if (dxgiMgr_ && SUCCEEDED(attrs->GetUINT32(kMFAttrD3D11Aware, &d3dAware)) && d3dAware) {
-            if (SUCCEEDED(mft_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(dxgiMgr_)))) {
-                hwAccel_ = true;
+        IMFTransform *cand = nullptr;
+        if (SUCCEEDED(CoCreateInstance(kClsidH264Dec, nullptr, CLSCTX_INPROC_SERVER,
+                                       __uuidof(IMFTransform), reinterpret_cast<void **>(&cand))) && cand) {
+            if (!tryActivate(cand)) {
+                cand->Release();
             }
         }
-        attrs->Release();
     }
 
-    IMFMediaType *inType = nullptr;
-    if (FAILED(MFCreateMediaType(&inType))) {
-        releaseMft();
-        return false;
-    }
-    inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    inType->SetGUID(MF_MT_SUBTYPE, subtype);
-    inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    HRESULT hr = mft_->SetInputType(0, inType, 0);
-    inType->Release();
-    if (FAILED(hr)) {
-        releaseMft();
-        return false;
-    }
-
-    if (!configureOutputType()) {
-        releaseMft();
-        return false;
-    }
-
-    mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-    mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-    activeCodec_ = codec;
-    return true;
+    return mft_ != nullptr;
 }
 
 bool Nv12Decoder::configureOutputType() {
@@ -177,7 +190,7 @@ bool Nv12Decoder::configureOutputType() {
     for (DWORD i = 0; i < 32; ++i) {
         IMFMediaType *outType = nullptr;
         HRESULT hr = mft_->GetOutputAvailableType(0, i, &outType);
-        if (FAILED(hr)) break;
+        if (FAILED(hr) || !outType) break;
         GUID sub{};
         if (SUCCEEDED(outType->GetGUID(MF_MT_SUBTYPE, &sub)) && sub == kMFVideoFormatNV12) {
             hr = mft_->SetOutputType(0, outType, 0);
@@ -208,15 +221,26 @@ bool Nv12Decoder::readOutputDimensions() {
             ok = true;
         }
     }
+    MFVideoArea area{};
+    UINT32 blobSize = 0;
+    if (SUCCEEDED(cur->GetBlob(kMFAttrMinDisplayAperture, reinterpret_cast<UINT8 *>(&area), sizeof(area), &blobSize)) &&
+        blobSize >= sizeof(area) && area.Area.cx > 0 && area.Area.cy > 0) {
+        width_ = static_cast<uint32_t>(area.Area.cx);
+        height_ = static_cast<uint32_t>(area.Area.cy);
+        ok = true;
+    } else if (width_ == 1920 && height_ == 1088) {
+        height_ = 1080;
+    }
     cur->Release();
     return ok;
 }
 
-bool Nv12Decoder::extractNv12FromSample(IMFSample *sample, std::vector<uint8_t> &outNv12) {
+bool Nv12Decoder::extractNv12FromSample(::IMFSample *sample, std::vector<uint8_t> &outNv12) {
     if (!sample || width_ == 0 || height_ == 0) return false;
     IMFMediaBuffer *buf = nullptr;
-    if (FAILED(sample->ConvertToContiguousBuffer(&buf)) || !buf) {
-        if (FAILED(sample->GetBufferByIndex(0, &buf)) || !buf) return false;
+    // Priorité à GetBufferByIndex(0) pour conserver l'IMFDXGIBuffer sans copie superflue.
+    if (FAILED(sample->GetBufferByIndex(0, &buf)) || !buf) {
+        if (FAILED(sample->ConvertToContiguousBuffer(&buf)) || !buf) return false;
     }
 
     const size_t ySize = static_cast<size_t>(width_) * height_;
@@ -256,14 +280,16 @@ bool Nv12Decoder::extractNv12FromSample(IMFSample *sample, std::vector<uint8_t> 
                     D3D11_MAPPED_SUBRESOURCE mapped{};
                     if (SUCCEEDED(ctx_->Map(stagingTex_, 0, D3D11_MAP_READ, 0, &mapped))) {
                         const uint8_t *src = static_cast<const uint8_t *>(mapped.pData);
-                        for (uint32_t row = 0; row < height_; ++row) {
+                        uint32_t copyW = std::min(width_, sd.Width);
+                        uint32_t copyH = std::min(height_, sd.Height);
+                        for (uint32_t row = 0; row < copyH; ++row) {
                             std::memcpy(outNv12.data() + static_cast<size_t>(row) * width_,
-                                        src + static_cast<size_t>(row) * mapped.RowPitch, width_);
+                                        src + static_cast<size_t>(row) * mapped.RowPitch, copyW);
                         }
                         const uint8_t *srcUv = src + static_cast<size_t>(sd.Height) * mapped.RowPitch;
-                        for (uint32_t row = 0; row < height_ / 2; ++row) {
+                        for (uint32_t row = 0; row < copyH / 2; ++row) {
                             std::memcpy(outNv12.data() + ySize + static_cast<size_t>(row) * width_,
-                                        srcUv + static_cast<size_t>(row) * mapped.RowPitch, width_);
+                                        srcUv + static_cast<size_t>(row) * mapped.RowPitch, copyW);
                         }
                         ctx_->Unmap(stagingTex_, 0);
                         ok = true;
@@ -282,10 +308,15 @@ bool Nv12Decoder::extractNv12FromSample(IMFSample *sample, std::vector<uint8_t> 
             BYTE *scan0 = nullptr;
             LONG pitch = 0;
             if (SUCCEEDED(b2d->Lock2D(&scan0, &pitch)) && scan0 && pitch > 0) {
-                uint32_t alignedH = height_;
-                // Pour H.264/HEVC, la hauteur interne peut être alignée à 16 px ; si le buffer est plus grand on respecte le pitch.
                 DWORD curLen = 0;
-                if (SUCCEEDED(buf->GetCurrentLength(&curLen)) && curLen >= static_cast<DWORD>(pitch) * (height_ + height_ / 2)) {
+                buf->GetCurrentLength(&curLen);
+                uint32_t alignedH = height_;
+                // Si le tampon est aligné à 16 pixels (ex. 1088 pour 1080p), le plan UV commence après alignedH.
+                uint32_t h16 = (height_ + 15u) & ~15u;
+                if (curLen >= static_cast<DWORD>(pitch) * (h16 + h16 / 2)) {
+                    alignedH = h16;
+                }
+                if (curLen == 0 || curLen >= static_cast<DWORD>(pitch) * (alignedH + height_ / 2)) {
                     for (uint32_t row = 0; row < height_; ++row) {
                         std::memcpy(outNv12.data() + static_cast<size_t>(row) * width_,
                                     scan0 + static_cast<size_t>(row) * pitch, width_);
@@ -328,6 +359,58 @@ bool Nv12Decoder::decodeToNv12(const uint8_t *data,
     if (!data || size == 0) return false;
     if (!ensureMft(codec)) return false;
 
+    auto drainOutputs = [&]() -> bool {
+        bool gotFrame = false;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            MFT_OUTPUT_STREAM_INFO osi{};
+            mft_->GetOutputStreamInfo(0, &osi);
+            bool mftProvides = (osi.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+
+            MFT_OUTPUT_DATA_BUFFER outBuf{};
+            if (!mftProvides) {
+                IMFSample *allocSample = nullptr;
+                IMFMediaBuffer *allocMb = nullptr;
+                DWORD need = std::max<DWORD>(osi.cbSize, 1920u * 1088u * 3u / 2u);
+                if (SUCCEEDED(MFCreateSample(&allocSample)) && SUCCEEDED(MFCreateMemoryBuffer(need, &allocMb))) {
+                    allocSample->AddBuffer(allocMb);
+                    allocMb->Release();
+                    outBuf.pSample = allocSample;
+                } else {
+                    safeRelease(allocSample);
+                    break;
+                }
+            }
+
+            DWORD status = 0;
+            HRESULT ohr = mft_->ProcessOutput(0, 1, &outBuf, &status);
+            if (outBuf.pEvents) outBuf.pEvents->Release();
+
+            if (ohr == MF_E_TRANSFORM_STREAM_CHANGE) {
+                safeRelease(outBuf.pSample);
+                if (!configureOutputType()) break;
+                continue;
+            }
+            if (ohr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                safeRelease(outBuf.pSample);
+                break;
+            }
+            if (SUCCEEDED(ohr) && outBuf.pSample) {
+                if (width_ == 0 || height_ == 0) readOutputDimensions();
+                if (extractNv12FromSample(outBuf.pSample, outNv12)) {
+                    outWidth = width_;
+                    outHeight = height_;
+                    gotFrame = true;
+                }
+                outBuf.pSample->Release();
+                if (gotFrame) break;
+            } else {
+                safeRelease(outBuf.pSample);
+                break;
+            }
+        }
+        return gotFrame;
+    };
+
     IMFSample *inSample = nullptr;
     IMFMediaBuffer *inBuf = nullptr;
     if (FAILED(MFCreateSample(&inSample))) return false;
@@ -346,63 +429,14 @@ bool Nv12Decoder::decodeToNv12(const uint8_t *data,
     inSample->SetSampleTime(timestampUs * 10);
 
     HRESULT hr = mft_->ProcessInput(0, inSample, 0);
-    inSample->Release();
     if (hr == MF_E_NOTACCEPTING) {
-        // Draine une sortie avant de réessayer.
-    } else if (FAILED(hr)) {
-        return false;
+        drainOutputs();
+        hr = mft_->ProcessInput(0, inSample, 0);
     }
+    inSample->Release();
+    if (FAILED(hr)) return false;
 
-    bool gotFrame = false;
-    for (int attempt = 0; attempt < 8; ++attempt) {
-        MFT_OUTPUT_STREAM_INFO osi{};
-        mft_->GetOutputStreamInfo(0, &osi);
-        bool mftProvides = (osi.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-
-        MFT_OUTPUT_DATA_BUFFER outBuf{};
-        if (!mftProvides) {
-            IMFSample *allocSample = nullptr;
-            IMFMediaBuffer *allocMb = nullptr;
-            DWORD need = osi.cbSize > 0 ? osi.cbSize : (1920u * 1088u * 3u / 2u);
-            if (SUCCEEDED(MFCreateSample(&allocSample)) && SUCCEEDED(MFCreateMemoryBuffer(need, &allocMb))) {
-                allocSample->AddBuffer(allocMb);
-                allocMb->Release();
-                outBuf.pSample = allocSample;
-            } else {
-                safeRelease(allocSample);
-                break;
-            }
-        }
-
-        DWORD status = 0;
-        HRESULT ohr = mft_->ProcessOutput(0, 1, &outBuf, &status);
-        if (outBuf.pEvents) outBuf.pEvents->Release();
-
-        if (ohr == MF_E_TRANSFORM_STREAM_CHANGE) {
-            safeRelease(outBuf.pSample);
-            if (!configureOutputType()) break;
-            continue;
-        }
-        if (ohr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
-            safeRelease(outBuf.pSample);
-            break;
-        }
-        if (SUCCEEDED(ohr) && outBuf.pSample) {
-            if (width_ == 0 || height_ == 0) readOutputDimensions();
-            if (extractNv12FromSample(outBuf.pSample, outNv12)) {
-                outWidth = width_;
-                outHeight = height_;
-                gotFrame = true;
-            }
-            outBuf.pSample->Release();
-            if (gotFrame) break;
-        } else {
-            safeRelease(outBuf.pSample);
-            break;
-        }
-    }
-
-    return gotFrame;
+    return drainOutputs();
 }
 
 } // namespace twinlane

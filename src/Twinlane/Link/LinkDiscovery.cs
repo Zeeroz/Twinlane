@@ -138,6 +138,21 @@ internal sealed class LinkDiscovery : IDisposable
                d.Contains("wintun") || d.Contains("bluetooth");
     }
 
+    private string? _lastWrittenPeerHint;
+
+    private void WriteGamePeerHint(string ip, int port)
+    {
+        string content = $"{ip}:{port}";
+        if (string.Equals(content, _lastWrittenPeerHint, StringComparison.Ordinal)) return;
+        _lastWrittenPeerHint = content;
+        try
+        {
+            System.IO.Directory.CreateDirectory(AppSettings.Folder);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(AppSettings.Folder, "game-peer.txt"), content);
+        }
+        catch { /* ignoré */ }
+    }
+
     private void Listen()
     {
         var from = new IPEndPoint(IPAddress.Any, 0);
@@ -153,6 +168,12 @@ internal sealed class LinkDiscovery : IDisposable
                 if (!_peers.ContainsKey(peer.InstanceId))
                     Log.Info($"Découverte : {peer.Machine} ({peer.Role}, {peer.Address}) retour={peer.WantsReturn} micro={peer.WantsMic}");
                 _peers[peer.InstanceId] = peer;
+                if (role == PcRole.Game)
+                {
+                    int port = parts.Length > 8 && int.TryParse(parts[8], out int p) && p is > 0 and < 65536
+                        ? p : Direct.DirectProtocol.DefaultPort;
+                    WriteGamePeerHint(from.Address.ToString(), port);
+                }
             }
             catch when (!_running) { return; }
             catch (SocketException) { Thread.Sleep(200); }

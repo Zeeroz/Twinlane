@@ -13,7 +13,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -32,6 +35,57 @@ std::atomic<long> g_dllRefCount{0};
 constexpr const wchar_t *kFilterName = L"Twinlane Camera";
 constexpr const wchar_t *kPinName = L"Video";
 constexpr const wchar_t *kClsidStr = L"{7A4F2C10-5B3E-4D89-9E12-8C4A1F6D3B01}";
+
+std::mutex g_logMu;
+
+void camLog(const char *fmt, ...) {
+    std::lock_guard<std::mutex> lk(g_logMu);
+    char path[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableA("APPDATA", path, MAX_PATH);
+    std::string logPath;
+    if (n > 0 && n < MAX_PATH - 40) {
+        std::string dir = std::string(path) + "\\Twinlane\\logs";
+        CreateDirectoryA((std::string(path) + "\\Twinlane").c_str(), nullptr);
+        CreateDirectoryA(dir.c_str(), nullptr);
+        logPath = dir + "\\twinlane-cam.log";
+    } else {
+        DWORD tn = GetTempPathA(MAX_PATH, path);
+        logPath = (tn > 0 ? std::string(path) : std::string(".\\")) + "twinlane-cam.log";
+    }
+
+    FILE *f = std::fopen(logPath.c_str(), "a");
+    if (!f) return;
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    std::fprintf(f, "%02d:%02d:%02d.%03d [pid=%lu] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentProcessId());
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(f, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', f);
+    std::fclose(f);
+}
+
+bool readGamePeerHintFile(std::string &outIp, int &outPort) {
+    char path[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableA("APPDATA", path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH - 40) return false;
+    std::ifstream ifs(std::string(path) + "\\Twinlane\\game-peer.txt");
+    if (!ifs.is_open()) return false;
+    std::string line;
+    if (!std::getline(ifs, line)) return false;
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
+    size_t colon = line.rfind(':');
+    if (colon == std::string::npos) {
+        outIp = line;
+        outPort = twinlane::kFlDefaultPort;
+    } else {
+        outIp = line.substr(0, colon);
+        int p = std::atoi(line.substr(colon + 1).c_str());
+        outPort = (p > 0 && p < 65536) ? p : twinlane::kFlDefaultPort;
+    }
+    return !outIp.empty();
+}
 
 enum class PixelFmt { NV12, YUY2, RGB32 };
 
@@ -431,9 +485,11 @@ private:
         addr.sin_addr.s_addr = htonl(INADDR_ANY);
         addr.sin_port = htons(static_cast<u_short>(twinlane::kFlDiscoveryPort));
         if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
+            camLog("discovery bind(47810) failed WSA=%d (fallback game-peer.txt actif)", WSAGetLastError());
             closesocket(s);
             return;
         }
+        camLog("discovery listening on UDP 47810");
         DWORD tv = 200;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&tv), sizeof(tv));
         discSock_.store(s);
@@ -485,15 +541,36 @@ private:
                reinterpret_cast<const sockaddr *>(&dst), sizeof(dst));
     }
 
-    bool pickTarget(sockaddr_in &outAddr) {
-        std::lock_guard<std::mutex> lk(peerMu_);
-        if (peer_.ip.empty()) return false;
-        auto age = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - peer_.lastSeen).count();
-        if (age > 6) return false;
-        std::memset(&outAddr, 0, sizeof(outAddr));
-        outAddr.sin_family = AF_INET;
-        outAddr.sin_port = htons(static_cast<u_short>(peer_.port));
-        return inet_pton(AF_INET, peer_.ip.c_str(), &outAddr.sin_addr) == 1;
+    bool pickTarget(sockaddr_in &outAddr, std::string &outSource) {
+        {
+            std::lock_guard<std::mutex> lk(peerMu_);
+            if (!peer_.ip.empty()) {
+                auto age = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - peer_.lastSeen).count();
+                if (age <= 6) {
+                    std::memset(&outAddr, 0, sizeof(outAddr));
+                    outAddr.sin_family = AF_INET;
+                    outAddr.sin_port = htons(static_cast<u_short>(peer_.port));
+                    if (inet_pton(AF_INET, peer_.ip.c_str(), &outAddr.sin_addr) == 1) {
+                        outSource = "LAN " + peer_.ip + ":" + std::to_string(peer_.port);
+                        return true;
+                    }
+                }
+            }
+        }
+        // Repli : fichier game-peer.txt écrit par Twinlane (contourne le pare-feu Windows qui bloque
+        // parfois le broadcast UDP 47810 entrant vers Discord.exe, alors que Subscribe sortant passe).
+        std::string hintIp;
+        int hintPort = twinlane::kFlDefaultPort;
+        if (readGamePeerHintFile(hintIp, hintPort)) {
+            std::memset(&outAddr, 0, sizeof(outAddr));
+            outAddr.sin_family = AF_INET;
+            outAddr.sin_port = htons(static_cast<u_short>(hintPort));
+            if (inet_pton(AF_INET, hintIp.c_str(), &outAddr.sin_addr) == 1) {
+                outSource = "hint " + hintIp + ":" + std::to_string(hintPort);
+                return true;
+            }
+        }
+        return false;
     }
 
     void receiveLoop() {
@@ -560,7 +637,8 @@ private:
             if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= subPeriod) {
                 lastSub = now;
                 sockaddr_in nextAddr{};
-                if (pickTarget(nextAddr)) {
+                std::string targetSrc;
+                if (pickTarget(nextAddr, targetSrc)) {
                     bool changed = !hasTarget ||
                                    nextAddr.sin_addr.s_addr != targetAddr.sin_addr.s_addr ||
                                    nextAddr.sin_port != targetAddr.sin_port;
@@ -568,6 +646,7 @@ private:
                         sendControl(s, targetAddr, twinlane::FlPacketType::Unsubscribe);
                         markOffline();
                     }
+                    if (changed) camLog("Subscribing to %s", targetSrc.c_str());
                     targetAddr = nextAddr;
                     hasTarget = true;
                     sendControl(s, targetAddr, twinlane::FlPacketType::Subscribe);
@@ -660,6 +739,7 @@ private:
                 uint32_t dw = 0, dh = 0;
                 if (decoder.decodeToNv12(frameBuf.data(), curMaxSize, curCodec, curTsUs, decodedNv12, dw, dh)) {
                     needKeyFrame = false;
+                    if (!wasLive) camLog("Live video decoded: %ux%u (codec=%u)", dw, dh, static_cast<unsigned>(curCodec));
                     wasLive = true;
                     std::lock_guard<std::mutex> lk(frameMu_);
                     nv12_.swap(decodedNv12);
@@ -668,6 +748,7 @@ private:
                     live_ = true;
                     seq_++;
                 } else {
+                    if (isKey) camLog("Decode failed on keyframe (codec=%u, bytes=%zu)", static_cast<unsigned>(curCodec), curMaxSize);
                     needKeyFrame = true;
                     if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 200) {
                         lastIdrReq = lastRx;
