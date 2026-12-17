@@ -1,0 +1,45 @@
+# Publie une release (ou preview si le tag contient « - ») quand on pousse une étiquette de version :
+#   git tag -a v0.1.0-preview.1 -m "Twinlane 0.1.0-preview.1"
+#   git push origin v0.1.0-preview.1
+# La release contient Twinlane-<version>-Setup-x64.exe, son .sha256 et twinlane-obs.dll.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Installer Zig (compilation C++ du plugin OBS et de NVENC)
+        uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.1"
+
+      - name: Installer Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Compiler Twinlane, les DLL natives et l'installateur
+        shell: pwsh
+        run: ./build.ps1 -Version "${{ github.ref_name }}"
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/Twinlane-*-Setup-x64.exe
+            dist/Twinlane-*-Setup-x64.exe.sha256
+            dist/obs-plugin/twinlane-obs.dll
+          generate_release_notes: true
