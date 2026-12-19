@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -174,10 +175,47 @@ public:
                 ++it;
             }
         }
+        if (out.empty()) {
+            // Repli : fichier game-peer.txt écrit par Twinlane.exe dès qu'il voit un PC de jeu sur le LAN
+            // (contourne le pare-feu Windows qui bloque parfois le broadcast UDP 47810 entrant vers obs64.exe).
+            std::string hintIp;
+            int hintPort = kFlDefaultPort;
+            if (readGamePeerHintFile(hintIp, hintPort)) {
+                DiscoveredPeer p;
+                p.instanceId = "twinlane-hint";
+                p.machine = "PC de jeu (relais Twinlane)";
+                p.sourceName = "Twinlane";
+                p.ip = hintIp;
+                p.port = hintPort;
+                p.streamActive = true;
+                p.lastSeen = now;
+                out.push_back(std::move(p));
+            }
+        }
         return out;
     }
 
 private:
+    static bool readGamePeerHintFile(std::string &outIp, int &outPort) {
+        char path[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableA("APPDATA", path, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH - 40) return false;
+        std::ifstream ifs(std::string(path) + "\\Twinlane\\game-peer.txt");
+        if (!ifs.is_open()) return false;
+        std::string line;
+        if (!std::getline(ifs, line)) return false;
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
+        size_t colon = line.rfind(':');
+        if (colon == std::string::npos) {
+            outIp = line;
+            outPort = kFlDefaultPort;
+        } else {
+            outIp = line.substr(0, colon);
+            int p = std::atoi(line.substr(colon + 1).c_str());
+            outPort = (p > 0 && p < 65536) ? p : kFlDefaultPort;
+        }
+        return !outIp.empty();
+    }
     void run() {
         SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (s == INVALID_SOCKET) return;
@@ -271,9 +309,12 @@ struct TwinlaneSource {
     // Stats temps réel
     std::mutex statMutex;
     bool connected = false;
+    bool subscribed = false;
+    bool decodeFailed = false;
     uint32_t statWidth = 0;
     uint32_t statHeight = 0;
     std::string connectedLabel;
+    std::string subscribedEndpoint;
     FlVideoCodec lastCodec = FlVideoCodec::H264;
     bool hwAccel = false;
     bool zeroCopy = false;
@@ -329,6 +370,13 @@ struct TwinlaneSource {
     std::string formatStatus() {
         std::lock_guard<std::mutex> lk(statMutex);
         if (!connected || statWidth == 0) {
+            if (decodeFailed) {
+                const char *cname = lastCodec == FlVideoCodec::Av1 ? "AV1" : (lastCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264");
+                return std::string("Flux reçu mais échec du décodage ") + cname + " — passe sur H.264 sur le PC de jeu.";
+            }
+            if (subscribed && !subscribedEndpoint.empty()) {
+                return "Abonné à " + subscribedEndpoint + " — en attente de la vidéo (lance « Passer en direct » sur le PC de jeu ou clique sur Pare-feu).";
+            }
             return "En attente d'un PC Twinlane Direct sur le réseau local...";
         }
         char buf[256];
@@ -447,6 +495,7 @@ private:
         auto lastPing = std::chrono::steady_clock::time_point{};
         auto lastIdrReq = std::chrono::steady_clock::time_point{};
         auto lastRx = std::chrono::steady_clock::time_point{};
+        auto lastDecErrLog = std::chrono::steady_clock::time_point{};
         auto fpsWindowStart = std::chrono::steady_clock::now();
         auto telWindowStart = std::chrono::steady_clock::now();
         uint64_t fpsFrames = 0;
@@ -477,6 +526,7 @@ private:
             {
                 std::lock_guard<std::mutex> lk(statMutex);
                 connected = false;
+                decodeFailed = false;
                 fps = 0.0;
             }
             if (wasLive || changedLive || curFrameId != 0) {
@@ -515,10 +565,25 @@ private:
                     targetLabel = nextLabel;
                     hasTarget = true;
                     sendControl(s, targetAddr, FlPacketType::Subscribe);
-                    if (changed) needKeyFrame = true;
+                    if (changed) {
+                        needKeyFrame = true;
+                        char ipStr[INET_ADDRSTRLEN]{};
+                        inet_ntop(AF_INET, &targetAddr.sin_addr, ipStr, sizeof(ipStr));
+                        int tport = ntohs(targetAddr.sin_port);
+                        std::string ep = targetLabel + " · " + ipStr + ":" + std::to_string(tport);
+                        {
+                            std::lock_guard<std::mutex> lk(statMutex);
+                            subscribed = true;
+                            subscribedEndpoint = ep;
+                        }
+                        g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Abonnement UDP envoyé vers %s", ep.c_str());
+                    }
                 } else {
                     if (hasTarget) markOffline("aucun PC cible détecté");
                     hasTarget = false;
+                    std::lock_guard<std::mutex> lk(statMutex);
+                    subscribed = false;
+                    subscribedEndpoint.clear();
                 }
             }
 
@@ -744,6 +809,7 @@ private:
                     double dt = std::chrono::duration<double>(tNow - fpsWindowStart).count();
                     std::lock_guard<std::mutex> lk(statMutex);
                     connected = true;
+                    decodeFailed = false;
                     statWidth = gf.width;
                     statHeight = gf.height;
                     connectedLabel = targetLabel;
@@ -759,6 +825,17 @@ private:
                     }
                 } else {
                     needKeyFrame = true;
+                    {
+                        std::lock_guard<std::mutex> lk(statMutex);
+                        decodeFailed = true;
+                        lastCodec = curCodec;
+                    }
+                    if (std::chrono::duration_cast<std::chrono::seconds>(lastRx - lastDecErrLog).count() >= 5) {
+                        lastDecErrLog = lastRx;
+                        g_obs.blog(OBS_LOG_WARNING, "[twinlane-obs] Échec décodage image (%s, %zu octets, key=%d)",
+                                   curCodec == FlVideoCodec::Av1 ? "AV1" : (curCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
+                                   curMaxSize, isKey ? 1 : 0);
+                    }
                     if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 200) {
                         lastIdrReq = lastRx;
                         telIdrReqs++;

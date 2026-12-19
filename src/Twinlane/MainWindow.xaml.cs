@@ -1085,22 +1085,28 @@ public partial class MainWindow : FluentWindow
     {
         bool sharing = _link.IsSharing;
         var gamePeer = _link.FirstPeer(PcRole.Game);
-        bool connected = _link.ShareConnected || (gamePeer?.StreamActive == true);
+        bool videoLive = gamePeer?.StreamActive == true;
+        bool audioLinked = _link.ShareConnected;
+        bool connected = audioLinked || videoLive;
         bool activeLink = sharing && connected;
 
         StatusText.Text = !sharing ? T("Son en pause", "Audio paused")
-            : connected ? T("Connecté", "Connected")
+            : videoLive ? T("Connecté", "Connected")
+            : audioLinked ? T("En attente du direct", "Waiting for stream")
             : T("En attente", "Waiting");
-        SetBrushKey(StatusDot, System.Windows.Shapes.Shape.FillProperty, activeLink ? "LiveGreen" : "DisabledText");
-        StatusDotHalo.Visibility = activeLink ? Visibility.Visible : Visibility.Collapsed;
+        SetBrushKey(StatusDot, System.Windows.Shapes.Shape.FillProperty, (sharing && videoLive) ? "LiveGreen" : "DisabledText");
+        StatusDotHalo.Visibility = (sharing && videoLive) ? Visibility.Visible : Visibility.Collapsed;
 
         StatsSubtitle.Text = !sharing
             ? T("La vidéo arrive toujours dans OBS ; le son n’est plus partagé",
                 "Video still arrives in OBS; audio sharing is paused")
-            : connected
+            : videoLive
                 ? T("La vidéo arrive dans OBS, le son circule dans les deux sens",
                     "Video arrives in OBS, audio flows both ways")
-                : _link.ShareStatus;
+                : audioLinked
+                    ? T("Audio connecté · clique sur « Passer en direct » sur le PC de jeu pour la vidéo",
+                        "Audio connected · click “Go live” on the gaming PC for video")
+                    : _link.ShareStatus;
 
         StartLabel.Text = sharing ? T("Mettre le son en pause", "Pause audio") : T("Partager le son", "Share audio");
         StartIcon.Symbol = sharing ? SymbolRegular.Pause16 : SymbolRegular.Play16;
@@ -1147,14 +1153,14 @@ public partial class MainWindow : FluentWindow
             SetBrushKey(LinkLatencyText, TextBlock.ForegroundProperty, "FaintText");
         }
 
-        LinkDetailsText.Text = activeLink
+        LinkDetailsText.Text = videoLive
             ? T($"Reçu depuis {gamePeer?.Machine ?? "PC de jeu"} · Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · Audio 5 ms",
                 $"Receiving from {gamePeer?.Machine ?? "Gaming PC"} · D3D11VA zero-copy decode · UDP {_s.DirectPort} · 5 ms audio")
             : (!_firewallAllowed && gamePeer == null
                 ? T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · Aucun PC détecté ? Autorise le pare-feu dans Réglages",
                     $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · No PC found? Allow firewall in Settings")
-                : T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · En attente du flux vidéo dans OBS",
-                    $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · Waiting for video stream in OBS"));
+                : T($"Décodage D3D11VA zéro copie · UDP {_s.DirectPort} · En attente du flux vidéo depuis le PC de jeu",
+                    $"D3D11VA zero-copy decode · UDP {_s.DirectPort} · Waiting for video stream from the gaming PC"));
 
         // Composant VB-CABLE (sans énumération COM à chaque tick — réactualisé uniquement lors d'un changement d'état)
         if (_link.VbCableMissing != _lastLinkVbMissing)

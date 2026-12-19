@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.1.0-preview.2
+
+- **Correction (plugin OBS bloqué sur « Flux coupé » alors que Twinlane affiche « Connecté »)** :
+  - `twinlane-obs.dll` lit désormais le relais local `%AppData%\Twinlane\game-peer.txt` écrit par Twinlane dès qu’un PC de jeu est détecté sur le réseau : OBS se connecte automatiquement même quand le pare-feu Windows bloque le broadcast UDP `47810` entrant vers `obs64.exe`.
+  - Affiche l’état exact dans les propriétés de la source OBS (*Abonné à IP:47816 — en attente de la vidéo*, ou erreur de décodage codec) et journalise l’abonnement UDP dans le log OBS.
+- **Statut plus clair côté PC de stream** : distingue *Connecté* (vidéo réellement en direct) de *En attente du direct* (seul le lien audio est actif tant que « Passer en direct » n’est pas lancé sur le PC de jeu).
+
 ## 0.1.0-preview.1
 
 Première preview publique de **Twinlane**.
