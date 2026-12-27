@@ -23,6 +23,11 @@ public:
     Nv12Decoder &operator=(const Nv12Decoder &) = delete;
 
     void reset();
+    /// Libère aussi la carte graphique (pilote réinitialisé) ; tout est recréé à la prochaine image.
+    void resetDevice();
+    /// Vrai si le dernier decodeToNv12() attend simplement plus de données.
+    bool needsMoreInput() const { return needsMoreInput_; }
+    bool deviceLost() const;
 
     /// Décode une trame Annex-B complète. En cas de succès, remplit `outNv12` (Y puis UV, stride = outWidth).
     bool decodeToNv12(const uint8_t *data,
@@ -41,6 +46,7 @@ private:
     bool extractNv12FromSample(::IMFSample *sample, std::vector<uint8_t> &outNv12);
     void releaseMft();
 
+    bool needsMoreInput_ = false;
     bool mfStarted_ = false;
     bool hwAccel_ = false;
     FlVideoCodec activeCodec_ = static_cast<FlVideoCodec>(0);

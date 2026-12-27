@@ -80,6 +80,16 @@ if ($zig -and (Test-Path $vcamSrc)) {
     Write-Host "OK -> $vcamDll ($([Math]::Round((Get-Item $vcamDll).Length / 1KB)) Ko)"
 }
 
+# 2. Tests du réassemblage réseau (pertes, désordre, paquets invalides) : une erreur ici ferait planter OBS ou Discord.
+if ($zig) {
+    $testExe = Join-Path $env:TEMP "twinlane-frame-assembler-test.exe"
+    & $zig c++ -target x86_64-windows-gnu -std=c++20 -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=all `
+        (Join-Path $root "tests\native\frame_assembler_test.cpp") -o $testExe
+    if ($LASTEXITCODE -ne 0) { throw "La compilation des tests natifs a échoué." }
+    & $testExe
+    if ($LASTEXITCODE -ne 0) { throw "Les tests natifs ont échoué." }
+}
+
 # Version : paramètre (ex. étiquette git v0.1.0-preview.1), sinon celle du .csproj.
 $Version = $Version.TrimStart('v')
 if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1 }

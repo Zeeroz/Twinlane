@@ -1,9 +1,9 @@
 ; Installateur de Twinlane (Inno Setup 6.7 — style Windows 11 clair/sombre automatique, inspiré de Temhalo).
-; Compilé par build.ps1 :  ISCC.exe /DAppVersion=0.1.0-preview.2 /DAppNumericVersion=0.1.0.0 installer\Twinlane.iss
+; Compilé par build.ps1 :  ISCC.exe /DAppVersion=0.1.0-preview.3 /DAppNumericVersion=0.1.0.0 installer\Twinlane.iss
 ; Produit dist\Twinlane-<AppVersion>-Setup-x64.exe.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0-preview.2"
+  #define AppVersion "0.1.0-preview.3"
 #endif
 
 #ifndef AppNumericVersion
@@ -103,6 +103,8 @@ fr.CompAutostart=Lancer Twinlane au démarrage de Windows
 en.CompAutostart=Start Twinlane with Windows
 fr.CompObsPlugin=Plugin OBS « Twinlane (Direct GPU) »
 en.CompObsPlugin=OBS Plugin "Twinlane (Direct GPU)"
+fr.ObsPluginLocked=Le plugin OBS n'a pas pu être mis à jour, sans doute parce qu'OBS est ouvert.%n%nFermez OBS, puis cliquez sur « Mettre à jour » à côté du plugin OBS dans Twinlane.
+en.ObsPluginLocked=The OBS plugin could not be updated, probably because OBS is open.%n%nClose OBS, then click “Update” next to the OBS plugin in Twinlane.
 fr.CompObsMissing=Plugin OBS (OBS Studio non détecté)
 en.CompObsMissing=OBS Plugin (OBS Studio not detected)
 fr.LaunchApp=Ouvrir Twinlane
@@ -263,7 +265,10 @@ begin
     begin
       if DirExists(OldObsDir) then
         DelTree(OldObsDir, True, True, True);
-    end;
+    end
+    else if not WizardSilent() then
+      { OBS ouvert : Windows refuse de remplacer un plugin chargé. }
+      MsgBox(CustomMessage('ObsPluginLocked'), mbInformation, MB_OK);
   end;
 end;
 

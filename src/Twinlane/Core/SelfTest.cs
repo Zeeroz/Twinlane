@@ -209,6 +209,25 @@ internal static class SelfTest
         }
         catch (Exception ex) { L("ÉCHEC lien : " + ex); code = 8; }
 
+        try
+        {
+            // Le service complet, tel que l'application l'utilise : la surveillance ne doit rien rouvrir sans raison.
+            foreach (var role in new[] { PcRole.Game, PcRole.Stream })
+            {
+                using var service = new LinkService();
+                service.Apply(new AppSettings { Role = role, ReturnAudio = true, ReturnVolume = 0, ForwardMic = false, ShareAudio = true, ReceiveMic = true, MicLinkVolume = 0 });
+                Thread.Sleep(8000);
+                L($"Service {role} : retour {service.IsReturnOn}, partage {service.IsSharing}, {service.Reopened} réouverture(s), {service.ReturnStatus ?? service.ShareStatus}");
+                if (service.Reopened != 0) { L("  ÉCHEC : sortie audio rouverte en boucle"); code = code == 0 ? 11 : code; }
+                // Bascule rapide des réglages, comme un utilisateur qui clique partout.
+                var sw = Stopwatch.StartNew();
+                for (int i = 0; i < 6; i++)
+                    service.Apply(new AppSettings { Role = i % 2 == 0 ? PcRole.Stream : PcRole.Game, ReturnAudio = true, ReturnVolume = 0, ForwardMic = false, ShareAudio = true });
+                L($"  6 changements de rôle en {sw.ElapsedMilliseconds} ms");
+            }
+        }
+        catch (Exception ex) { L("ÉCHEC service : " + ex); code = 12; }
+
         File.WriteAllText(Path.Combine(outDir, "linktest.txt"), log.ToString(), Encoding.UTF8);
         return code;
     }

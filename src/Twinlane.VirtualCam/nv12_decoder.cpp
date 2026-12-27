@@ -25,7 +25,7 @@ constexpr GUID kMFTCategoryVideoDecoder = {0xD6C02D4B, 0x6833, 0x45B4, {0x97, 0x
 constexpr GUID kMFAttrD3D11Aware = {0x206B4FC8, 0xFCF9, 0x4C51, {0xAF, 0xE3, 0x97, 0x64, 0x36, 0x9E, 0x33, 0xA0}};
 constexpr GUID kMFAttrLowLatency = {0x9C27891A, 0xED7A, 0x40E1, {0x88, 0xE8, 0xB2, 0x27, 0x27, 0xA0, 0x24, 0xEE}};
 constexpr GUID kMFAttrFrameSize = {0x1652C33D, 0xD6B2, 0x4012, {0xB8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xA3, 0x7D}};
-constexpr GUID kMFAttrMinDisplayAperture = {0x6A4CB88E, 0xC8F7, 0x4C9B, {0x9A, 0x8F, 0xC8, 0x5D, 0x12, 0xF9, 0x70, 0xAF}};
+constexpr GUID kMFAttrMinDisplayAperture = {0xD7388766, 0x18FE, 0x48C6, {0xA1, 0x77, 0xEE, 0x89, 0x48, 0x67, 0xC8, 0xC4}};
 
 constexpr GUID kIidIMFDXGIBuffer = {0xE7174CFA, 0x1C9E, 0x48B1, {0x88, 0x66, 0x62, 0x62, 0x26, 0xBF, 0xC2, 0x58}};
 constexpr GUID kIidIMF2DBuffer = {0x7DC9D5F9, 0x9ED9, 0x44EC, {0x9B, 0xBF, 0x06, 0x00, 0xBB, 0x58, 0x9F, 0xBB}};
@@ -103,10 +103,24 @@ void Nv12Decoder::reset() {
     releaseMft();
 }
 
+void Nv12Decoder::resetDevice() {
+    releaseMft();
+    safeRelease(stagingTex_);
+    stagingW_ = stagingH_ = 0;
+    safeRelease(dxgiMgr_);
+    safeRelease(ctx_);
+    safeRelease(device_);
+}
+
+bool Nv12Decoder::deviceLost() const {
+    return device_ && device_->GetDeviceRemovedReason() != S_OK;
+}
+
 bool Nv12Decoder::ensureMft(FlVideoCodec codec) {
     if (mft_ && activeCodec_ == codec) return true;
     releaseMft();
     if (!mfStarted_) return false;
+    initD3D11(); // recrée la carte graphique après resetDevice() ; sans elle, décodage logiciel
 
     GUID subtype = codecSubtype(codec);
 
@@ -141,6 +155,9 @@ bool Nv12Decoder::ensureMft(FlVideoCodec codec) {
         if (FAILED(MFCreateMediaType(&inType)) || !inType) return false;
         inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         inType->SetGUID(MF_MT_SUBTYPE, subtype);
+        // Les extensions HEVC et AV1 du Microsoft Store refusent de s'ouvrir sans taille d'image.
+        // La vraie taille est lue dans le flux, qui déclenche une renégociation si elle diffère.
+        if (codec != FlVideoCodec::H264) inType->SetUINT64(kMFAttrFrameSize, (1920ull << 32) | 1080ull);
         HRESULT hr = cand->SetInputType(0, inType, 0);
         inType->Release();
         if (FAILED(hr)) return false;
@@ -338,9 +355,11 @@ bool Nv12Decoder::extractNv12FromSample(::IMFSample *sample, std::vector<uint8_t
     if (!ok) {
         BYTE *ptr = nullptr;
         DWORD maxLen = 0, curLen = 0;
-        if (SUCCEEDED(buf->Lock(&ptr, &maxLen, &curLen)) && ptr && curLen >= ySize + uvSize) {
-            std::memcpy(outNv12.data(), ptr, ySize + uvSize);
-            ok = true;
+        if (SUCCEEDED(buf->Lock(&ptr, &maxLen, &curLen))) {
+            if (ptr && curLen >= ySize + uvSize) {
+                std::memcpy(outNv12.data(), ptr, ySize + uvSize);
+                ok = true;
+            }
             buf->Unlock();
         }
     }
@@ -356,6 +375,7 @@ bool Nv12Decoder::decodeToNv12(const uint8_t *data,
                                std::vector<uint8_t> &outNv12,
                                uint32_t &outWidth,
                                uint32_t &outHeight) {
+    needsMoreInput_ = false;
     if (!data || size == 0) return false;
     if (!ensureMft(codec)) return false;
 
@@ -391,6 +411,7 @@ bool Nv12Decoder::decodeToNv12(const uint8_t *data,
                 continue;
             }
             if (ohr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                needsMoreInput_ = true;
                 safeRelease(outBuf.pSample);
                 break;
             }

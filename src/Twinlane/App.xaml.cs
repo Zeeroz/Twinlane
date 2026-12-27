@@ -55,6 +55,8 @@ public partial class App : Application
     private MainWindow? _window;
     private ApplicationTheme _currentTheme = ApplicationTheme.Dark;
     private bool _applyingTheme;
+    private bool _errorShowing;
+    private DateTime _lastErrorShown = DateTime.MinValue;
 
     public static AppSettings Settings { get; private set; } = new();
     public static StreamEngine Engine { get; } = new();
@@ -156,6 +158,18 @@ public partial class App : Application
             Shutdown(SelfTest.RunDirectTest(e.Args[1]));
             return;
         }
+        if (e.Args.Length >= 2 && e.Args[0] == "--nettest")
+        {
+            Shutdown(NetTest.Run(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length >= 4 && e.Args[0] == "--directserve")
+        {
+            Shutdown(NetTest.RunServe(int.Parse(e.Args[1]), int.Parse(e.Args[2]), e.Args[3],
+                e.Args.Length > 4 ? Enum.Parse<Direct.DirectVideoCodec>(e.Args[4], ignoreCase: true) : Direct.DirectVideoCodec.H264,
+                e.Args.Length > 5 ? int.Parse(e.Args[5]) : 1080));
+            return;
+        }
         if (e.Args.Length >= 2 && e.Args[0] == "--uipreview")
         {
             RenderUiPreviews(e.Args[1]);
@@ -219,9 +233,16 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error("Erreur non gérée (interface)", args.Exception);
-            System.Windows.MessageBox.Show(args.Exception.Message, Loc.T("Twinlane — erreur inattendue", "Twinlane — unexpected error"),
-                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             args.Handled = true;
+            // Une erreur répétée (ex. à chaque rafraîchissement) ne doit pas empiler les fenêtres pendant un direct.
+            if (_errorShowing || (DateTime.UtcNow - _lastErrorShown).TotalSeconds < 60) return;
+            _errorShowing = true;
+            try
+            {
+                System.Windows.MessageBox.Show(args.Exception.Message, Loc.T("Twinlane — erreur inattendue", "Twinlane — unexpected error"),
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            }
+            finally { _errorShowing = false; _lastErrorShown = DateTime.UtcNow; }
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {

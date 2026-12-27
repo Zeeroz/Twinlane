@@ -17,6 +17,7 @@ internal sealed class AppAudioCapture : IDisposable
 {
     private readonly HashSet<string> _targetNames;
     private readonly object _gate = new();
+    private int _scanning;
     private readonly Dictionary<int, AudioCaptureSource> _active = new();
     private readonly Timer _scanTimer;
     private volatile bool _disposed;
@@ -80,9 +81,16 @@ internal sealed class AppAudioCapture : IDisposable
     private void ScanNow()
     {
         if (_disposed || _targetNames.Count == 0) return;
+        if (Interlocked.Exchange(ref _scanning, 1) != 0) return; // ouverture précédente encore en cours
+        try { ScanCore(); }
+        finally { Interlocked.Exchange(ref _scanning, 0); }
+    }
 
+    private void ScanCore()
+    {
         var roots = FindMatchingRootPids(_targetNames);
-        List<AudioCaptureSource>? toDispose = null;
+        var toDispose = new List<AudioCaptureSource>();
+        var toOpen = new List<(int Pid, string Name)>();
 
         lock (_gate)
         {
@@ -94,41 +102,42 @@ internal sealed class AppAudioCapture : IDisposable
                 if (!roots.ContainsKey(kv.Key) || kv.Value.Error != null)
                 {
                     _active.Remove(kv.Key);
-                    (toDispose ??= new List<AudioCaptureSource>()).Add(kv.Value);
+                    toDispose.Add(kv.Value);
                 }
             }
-
-            // Ouvre les nouveaux processus racines correspondants.
             foreach (var (pid, name) in roots)
-            {
-                if (_active.ContainsKey(pid) || pid == Environment.ProcessId) continue;
-                if (ProcessLoopbackCapture.TryCreate(pid, exclude: false, out var pl, out var err) && pl != null)
-                {
-                    try
-                    {
-                        var src = new AudioCaptureSource(pl, $"{name} ({pid})") { Volume = _volume };
-                        _active[pid] = src;
-                        Log.Info($"Capture audio par application : {name} (PID {pid})");
-                    }
-                    catch (Exception ex)
-                    {
-                        pl.Dispose();
-                        Log.WarnThrottled($"app-audio-{pid}", $"Capture audio {name} ({pid}) refusée : {ex.Message}", TimeSpan.FromMinutes(1));
-                    }
-                }
-                else if (err != null)
-                {
-                    Log.WarnThrottled($"app-audio-open-{name}", $"Capture audio {name} indisponible : {err}", TimeSpan.FromMinutes(1));
-                }
-            }
+                if (!_active.ContainsKey(pid) && pid != Environment.ProcessId) toOpen.Add((pid, name));
+        }
+        foreach (var src in toDispose)
+        {
+            try { src.Dispose(); } catch { /* ignoré */ }
         }
 
-        if (toDispose != null)
+        // Ouvre les nouveaux processus hors du verrou : le mixage ne doit jamais attendre Windows.
+        foreach (var (pid, name) in toOpen)
         {
-            foreach (var src in toDispose)
+            if (!ProcessLoopbackCapture.TryCreate(pid, exclude: false, out var pl, out var err) || pl == null)
             {
-                try { src.Dispose(); } catch { /* ignoré */ }
+                if (err != null)
+                    Log.WarnThrottled($"app-audio-open-{name}", $"Capture audio {name} indisponible : {err}", TimeSpan.FromMinutes(1));
+                continue;
             }
+            AudioCaptureSource src;
+            try { src = new AudioCaptureSource(pl, $"{name} ({pid})") { Volume = _volume }; }
+            catch (Exception ex)
+            {
+                pl.Dispose();
+                Log.WarnThrottled($"app-audio-{pid}", $"Capture audio {name} ({pid}) refusée : {ex.Message}", TimeSpan.FromMinutes(1));
+                continue;
+            }
+            bool kept;
+            lock (_gate)
+            {
+                kept = !_disposed;
+                if (kept) { src.Volume = _volume; _active[pid] = src; }
+            }
+            if (!kept) { src.Dispose(); return; }
+            Log.Info($"Capture audio par application : {name} (PID {pid})");
         }
     }
 

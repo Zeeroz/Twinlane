@@ -185,6 +185,8 @@ struct ObsApi {
     void (*obs_source_output_audio)(obs_source_t *source, const struct obs_source_audio *audio);
     void (*obs_enter_graphics)(void);
     void (*obs_leave_graphics)(void);
+    int (*gs_get_device_type)(void);
+    void *(*gs_get_device_obj)(void);
 
     gs_texture_t *(*gs_texture_create)(uint32_t width, uint32_t height, enum gs_color_format color_format, uint32_t levels, const uint8_t **data, uint32_t flags);
     gs_texture_t *(*gs_texture_open_shared)(uint32_t handle);
@@ -231,6 +233,8 @@ struct ObsApi {
         ok &= sym(obs_source_output_audio, "obs_source_output_audio");
         ok &= sym(obs_enter_graphics, "obs_enter_graphics");
         ok &= sym(obs_leave_graphics, "obs_leave_graphics");
+        sym(gs_get_device_type, "gs_get_device_type");
+        sym(gs_get_device_obj, "gs_get_device_obj");
         sym(gs_texture_create, "gs_texture_create");
         ok &= sym(gs_texture_open_shared, "gs_texture_open_shared");
         ok &= sym(gs_texture_destroy, "gs_texture_destroy");

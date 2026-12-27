@@ -21,6 +21,8 @@ internal enum DirectPacketType : byte
     Unsubscribe = 6,
     AudioMicPcm16 = 7,
     StreamStopped = 8,
+    /// <summary>Demande de renvoi : frameId = image, chunkIdx = nombre d'entrées, puis un uint16 par paquet (0 entrée = image entière).</summary>
+    Nack = 9,
 }
 
 [Flags]
@@ -54,13 +56,14 @@ internal static class DirectProtocol
         uint frameId,
         ushort chunkIdx,
         ushort chunkCount,
-        long timestampUs)
+        long timestampUs,
+        byte session = 0)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(0, 4), Magic);
         dst[4] = (byte)type;
         dst[5] = flags;
         dst[6] = (byte)codec;
-        dst[7] = 0;
+        dst[7] = session; // VideoChunk : 1..255 change à chaque direct ; les anciennes versions l'ignorent
         BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(8, 4), frameId);
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(12, 2), chunkIdx);
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(14, 2), chunkCount);

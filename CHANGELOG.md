@@ -1,5 +1,25 @@
 # Journal des modifications
 
+## 0.1.0-preview.3
+
+Version consacrée à la stabilité. À installer sur les deux PC : une ancienne version reste compatible, mais sans le renvoi des paquets perdus.
+
+- **Vidéo** :
+  - Les paquets perdus sont redemandés et renvoyés en quelques millisecondes, au lieu de figer l’image jusqu’à la prochaine image clé.
+  - Le débit baisse tout seul quand le réseau sature, puis remonte jusqu’au réglage choisi. Nouveaux choix : 15, 20 et 30 Mb/s.
+  - Si l’encodeur ne répond plus, il est recréé automatiquement.
+- **Corrections** :
+  - Un paquet réseau invalide pouvait fermer OBS, Discord ou le navigateur qui utilisait Twinlane.
+  - HEVC ne s’affichait jamais côté réception (OBS et Twinlane Camera).
+  - Le plugin OBS utilise la même carte graphique qu’OBS et se rétablit après une réinitialisation du pilote.
+  - Un port déjà utilisé affiche un message clair.
+- **Audio** :
+  - Casque débranché, sortie ou micro par défaut changé : le son reprend en quelques secondes, sans relancer Twinlane.
+  - Les petites pertes réseau sont masquées, et le tampon peut monter à 200 ms sur une connexion irrégulière.
+  - Ouvrir un périphérique lent ne fige plus l’interface et ne coupe plus le son.
+  - Si la sortie choisie pour le micro du joueur disparaît, il n’est plus joué dans les enceintes du PC de stream.
+- **Installateur** : prévient quand le plugin OBS n’a pas pu être remplacé parce qu’OBS est ouvert.
+
 ## 0.1.0-preview.2
 
 - **Correction (plugin OBS bloqué sur « Flux coupé » alors que Twinlane affiche « Connecté »)** :

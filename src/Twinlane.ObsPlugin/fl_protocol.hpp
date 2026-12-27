@@ -18,6 +18,8 @@ enum class FlPacketType : uint8_t {
     Unsubscribe = 6,
     AudioMicPcm16 = 7,
     StreamStopped = 8,
+    /// Demande de renvoi : frameId = image, chunkIdx = nombre d'entrées, puis uint16 par paquet (0 entrée = image entière).
+    Nack = 9,
 };
 
 enum class FlVideoCodec : uint8_t {
@@ -35,7 +37,7 @@ struct FlPacketHeader {
     uint8_t type;
     uint8_t flags;
     uint8_t codec;
-    uint8_t reserved;
+    uint8_t reserved; // VideoChunk : numéro de session 1..255 (0 = version sans renvoi de paquets)
     uint32_t frameId;
     uint16_t chunkIdx;
     uint16_t chunkCount;

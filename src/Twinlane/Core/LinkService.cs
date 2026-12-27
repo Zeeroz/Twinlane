@@ -45,6 +45,7 @@ public sealed class LinkService : IDisposable
     private string? _gameAudioReceiverDevice;
     private bool _vbCableMissing;
     private bool _vbCableMissingLogged;
+    private bool _micOutputMissing;
 
     public PcRole Role => _discovery.Role;
     public bool IsSharing => _sender != null;
@@ -69,17 +70,29 @@ public sealed class LinkService : IDisposable
         _discovery.WantsReturn = s.Role == PcRole.Game && s.ReturnAudio;
 
         // WASAPI préfère être initialisé hors du thread UI (STA).
-        Task.Run(() =>
+        WaitBriefly(Task.Run(() =>
         {
             lock (_gate)
             {
+                if (_disposed) return;
                 ApplyReturn();
                 ApplyShare();
                 ApplyMicReceiver();
                 ApplyGameAudioReceiver();
                 if (s.Role != PcRole.Game || !s.ForwardMic) StopMicSender();
             }
-        }).Wait();
+        }), "Réglage du lien audio");
+    }
+
+    /// <summary>Attend la fin d'un réglage audio, mais ne fige jamais l'interface : un pilote bloqué finira en arrière-plan.</summary>
+    private static void WaitBriefly(Task task, string what)
+    {
+        task.ContinueWith(t => Log.Error(what, t.Exception!.InnerException), TaskContinuationOptions.OnlyOnFaulted);
+        try
+        {
+            if (!task.Wait(3000)) Log.Warn(what + " : le périphérique audio met du temps à répondre");
+        }
+        catch (AggregateException) { /* déjà journalisé */ }
     }
 
     private void ApplyReturn()
@@ -93,10 +106,58 @@ public sealed class LinkService : IDisposable
         if (want && _receiver == null)
         {
             _receiver = new AudioLinkReceiver(LinkDiscovery.AudioPort, AudioDevices.Resolve(_s.ReturnDeviceId, capture: false), "Twinlane retour audio");
-            Log.Info($"Retour audio : lecture sur « {_receiver.DeviceName ?? "aucune sortie"} » ({_receiver.OutputSampleRate} Hz)" + (_receiver.Error != null ? " ; erreur " + _receiver.Error : ""));
+            LogOpened("Retour audio", _receiver);
             _receiverDevice = _s.ReturnDeviceId;
         }
         if (_receiver != null) _receiver.Volume = (float)_s.ReturnVolume;
+    }
+
+    private static void LogOpened(string what, AudioLinkReceiver r)
+    {
+        if (r.Error != null) Log.WarnThrottled("rx-" + what, $"{what} : {r.Error}", TimeSpan.FromMinutes(1));
+        else Log.Info($"{what} : lecture sur « {r.DeviceName ?? "aucune sortie"} » ({r.OutputSampleRate} Hz)");
+    }
+
+    /// <summary>
+    /// Vrai si la lecture est morte ou si Windows donnerait maintenant une autre sortie
+    /// (casque débranché puis rebranché, sortie par défaut changée).
+    /// </summary>
+    private static bool NeedsReopen(AudioLinkReceiver? r, Func<string?> wantedId) =>
+        r != null && (r.Failed || wantedId() != r.DeviceId);
+
+    /// <summary>Toutes les 3 s : rouvre les sorties audio perdues, sans que l'utilisateur ait à relancer Twinlane.</summary>
+    private void RecoverReceivers()
+    {
+        if (NeedsReopen(_receiver, () => AudioDevices.ResolveId(_s.ReturnDeviceId, capture: false)))
+        {
+            LogReopen("Retour audio", _receiver!);
+            _receiver!.Dispose();
+            _receiver = null;
+            ApplyReturn();
+        }
+        if (NeedsReopen(_micReceiver, () => string.IsNullOrEmpty(_s.MicOutputDeviceId) ? AudioDevices.FindVbCableId() : AudioDevices.ResolveExactId(_s.MicOutputDeviceId)))
+        {
+            LogReopen("Micro du joueur", _micReceiver!);
+            _micReceiver!.Dispose();
+            _micReceiver = null;
+            ApplyMicReceiver();
+        }
+        if (NeedsReopen(_gameAudioReceiver, () => AudioDevices.ResolveExactId(_s.GameAudioOutputDeviceId)))
+        {
+            LogReopen("Son du jeu", _gameAudioReceiver!);
+            _gameAudioReceiver!.Dispose();
+            _gameAudioReceiver = null;
+            ApplyGameAudioReceiver();
+        }
+    }
+
+    /// <summary>Nombre de réouvertures automatiques (diagnostic) : doit rester à 0 quand rien ne change.</summary>
+    internal int Reopened { get; private set; }
+
+    private void LogReopen(string what, AudioLinkReceiver r)
+    {
+        Reopened++;
+        Log.WarnThrottled("rx-reopen-" + what, $"{what} : réouverture de la sortie ({r.Error ?? "périphérique changé ou muet"})", TimeSpan.FromMinutes(1));
     }
 
     private void ApplyShare()
@@ -129,14 +190,15 @@ public sealed class LinkService : IDisposable
         {
             var device = string.IsNullOrEmpty(_s.MicOutputDeviceId)
                 ? AudioDevices.FindVbCable()
-                : AudioDevices.Resolve(_s.MicOutputDeviceId, capture: false);
-            _vbCableMissing = device == null;
+                : AudioDevices.ResolveExact(_s.MicOutputDeviceId, capture: false); // jamais les enceintes à la place
+            _vbCableMissing = device == null && string.IsNullOrEmpty(_s.MicOutputDeviceId);
+            _micOutputMissing = device == null && !_vbCableMissing;
             if (device == null)
             {
                 if (!_vbCableMissingLogged)
                 {
                     _vbCableMissingLogged = true;
-                    Log.Info("Micro du joueur : VB-CABLE introuvable");
+                    Log.Info(_micOutputMissing ? "Micro du joueur : sortie choisie introuvable" : "Micro du joueur : VB-CABLE introuvable");
                 }
             }
             else
@@ -144,12 +206,13 @@ public sealed class LinkService : IDisposable
                 _vbCableMissingLogged = false;
                 _micReceiver = new AudioLinkReceiver(LinkDiscovery.MicPort, device, "Twinlane micro du PC de jeu");
                 _micReceiverDevice = _s.MicOutputDeviceId;
-                Log.Info($"Micro du joueur : lecture dans « {device.FriendlyName} » ({_micReceiver.OutputSampleRate} Hz)" + (_micReceiver.Error != null ? " ; erreur " + _micReceiver.Error : ""));
+                LogOpened("Micro du joueur", _micReceiver);
             }
         }
         if (!want)
         {
             _vbCableMissing = false;
+            _micOutputMissing = false;
             _vbCableMissingLogged = false;
         }
         if (_micReceiver != null) _micReceiver.Volume = (float)_s.MicLinkVolume;
@@ -174,7 +237,7 @@ public sealed class LinkService : IDisposable
             {
                 _gameAudioReceiver = new AudioLinkReceiver(LinkDiscovery.GameAudioPort, device, "Twinlane son du jeu → Discord");
                 _gameAudioReceiverDevice = _s.GameAudioOutputDeviceId;
-                Log.Info($"Son du jeu → câble virtuel : lecture dans « {device.FriendlyName} » ({_gameAudioReceiver.OutputSampleRate} Hz)" + (_gameAudioReceiver.Error != null ? " ; erreur " + _gameAudioReceiver.Error : ""));
+                LogOpened("Son du jeu → câble virtuel", _gameAudioReceiver);
             }
             else
             {
@@ -204,18 +267,23 @@ public sealed class LinkService : IDisposable
     /// <summary>Après installation de VB-CABLE : le prendre tout de suite.</summary>
     public void RecheckMicOutput()
     {
-        Task.Run(() => { lock (_gate) ApplyMicReceiver(); }).Wait();
+        WaitBriefly(Task.Run(() => { lock (_gate) { if (!_disposed) ApplyMicReceiver(); } }), "Sortie du micro");
     }
 
     private int _tick;
+    private bool _disposed; // protégé par _gate
     private TimeSpan _lastStreamCpu;
     private DateTime _lastStreamCpuAt = DateTime.MinValue;
 
     private void Tick()
     {
-        lock (_gate)
+        // Une ouverture de périphérique est peut-être en cours : on repassera dans une seconde.
+        if (!Monitor.TryEnter(_gate)) return;
+        try
         {
+            if (_disposed) return;
             _tick++;
+            if (_tick % 3 == 0) RecoverReceivers();
             if (_s.Role == PcRole.Stream)
             {
                 // VB-CABLE / câble virtuel installé ou rebranché pendant que Twinlane tourne.
@@ -241,7 +309,7 @@ public sealed class LinkService : IDisposable
             _micIdleTicks = 0;
 
             string device = _s.MicrophoneDeviceId ?? "";
-            if (_micSender != null && (_micSender.DeviceId != device || _micSender.Error != null)) StopMicSender();
+            if (_micSender != null && (_micSender.DeviceId != device || _micSender.Error != null || (_tick % 3 == 0 && MicMoved(_micSender)))) StopMicSender();
             if (_micSender == null && (_micSenderError == null || _tick % 5 == 0))
             {
                 try
@@ -253,7 +321,12 @@ public sealed class LinkService : IDisposable
                 catch (Exception ex) { _micSenderError = ex.Message; Log.WarnThrottled("mic-sender", "Envoi du micro impossible : " + ex.Message, TimeSpan.FromMinutes(1)); }
             }
         }
+        finally { Monitor.Exit(_gate); }
     }
+
+    /// <summary>Le micro choisi a été rebranché, ou le micro par défaut de Windows a changé.</summary>
+    private static bool MicMoved(MicLinkSender m) =>
+        AudioDevices.ResolveId(m.DeviceId, capture: true) is { } id && id != m.EndpointId;
 
     private void LogStreamPcTelemetry()
     {
@@ -353,7 +426,7 @@ public sealed class LinkService : IDisposable
             if (!_s.ReceiveMic) return T("Micro du PC de jeu désactivé", "Gaming PC mic turned off");
             if (_vbCableMissing) return ""; // l'encart « VB-CABLE n'est pas installé » s'affiche à la place
             var m = _micReceiver;
-            if (m == null) return "";
+            if (m == null) return _micOutputMissing ? T("Sortie choisie débranchée ou introuvable", "Chosen output unplugged or not found") : "";
             if (m.Error != null) return m.Error;
             string into = m.DeviceName ?? T("la sortie choisie", "the chosen output");
             return m.Receiving && m.Source != null
@@ -380,21 +453,21 @@ public sealed class LinkService : IDisposable
         if (r != null)
         {
             parts.Add(r.Receiving
-                ? $"retour {r.LatencyMs:0.0} ms (buf {r.FillMs:0.0}/{r.BufferMs:0.0} ms, {r.Underruns} coup., {r.DriftSkips} dérives, {r.PacketsReceived} pkt)"
+                ? $"retour {r.LatencyMs:0.0} ms (buf {r.FillMs:0.0}/{r.BufferMs:0.0} ms, {r.Underruns} coup., {r.Concealed} masqués, {r.DriftSkips} dérives, {r.PacketsReceived} pkt)"
                 : "retour inactif");
         }
         var m = _micReceiver;
         if (m != null)
         {
             parts.Add(m.Receiving
-                ? $"microRx {m.LatencyMs:0.0} ms (buf {m.FillMs:0.0}/{m.BufferMs:0.0} ms, {m.Underruns} coup., {m.DriftSkips} dérives)"
+                ? $"microRx {m.LatencyMs:0.0} ms (buf {m.FillMs:0.0}/{m.BufferMs:0.0} ms, {m.Underruns} coup., {m.Concealed} masqués, {m.DriftSkips} dérives)"
                 : "microRx inactif");
         }
         var g = _gameAudioReceiver;
         if (g != null)
         {
             parts.Add(g.Receiving
-                ? $"jeuRx {g.LatencyMs:0.0} ms (buf {g.FillMs:0.0}/{g.BufferMs:0.0} ms, {g.OutputSampleRate} Hz, {g.Underruns} coup., {g.DriftSkips} dérives)"
+                ? $"jeuRx {g.LatencyMs:0.0} ms (buf {g.FillMs:0.0}/{g.BufferMs:0.0} ms, {g.OutputSampleRate} Hz, {g.Underruns} coup., {g.Concealed} masqués, {g.DriftSkips} dérives)"
                 : "jeuRx inactif");
         }
         var s = _sender;
@@ -418,13 +491,19 @@ public sealed class LinkService : IDisposable
     public void Dispose()
     {
         _timer.Dispose();
-        lock (_gate)
+        // Fermeture bornée : un pilote audio bloqué ne doit pas empêcher Twinlane de se fermer.
+        if (Monitor.TryEnter(_gate, 3000))
         {
-            StopMicSender();
-            _micReceiver?.Dispose();
-            _gameAudioReceiver?.Dispose();
-            _sender?.Dispose();
-            _receiver?.Dispose();
+            try
+            {
+                _disposed = true;
+                StopMicSender();
+                _micReceiver?.Dispose();
+                _gameAudioReceiver?.Dispose();
+                _sender?.Dispose();
+                _receiver?.Dispose();
+            }
+            finally { Monitor.Exit(_gate); }
         }
         _gameAudioTx.Dispose();
         _discovery.Dispose();

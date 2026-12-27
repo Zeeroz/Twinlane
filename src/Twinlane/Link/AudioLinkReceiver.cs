@@ -26,9 +26,12 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     // Tampon adaptatif (en trames d'entrée 48 kHz) : démarre avec assez de marge pour absorber
     // un bloc WASAPI complet + gigue réseau, grandit si coupure, redescend doucement si stable.
     private const int MinTargetFrames = InRate * 20 / 1000;      // 20 ms
-    private const int MaxTargetFrames = InRate * 80 / 1000;      // 80 ms
-    private const int GrowFrames = InRate * 10 / 1000;           // +10 ms
-    private const int ShrinkFrames = InRate * 25 / 10000;        // -2,5 ms
+    private const int MaxTargetFrames = InRate * 200 / 1000;     // 200 ms : mieux vaut du retard que des coupures (Wi-Fi)
+    private const int GrowFrames = InRate * 10 / 1000;           // +10 ms, doublé si les coupures s'enchaînent
+    private const int MaxGrowFrames = InRate * 40 / 1000;
+    private const int MaxShrinkFrames = InRate * 5 / 1000;       // -5 ms au plus par période stable
+    private const int SpareFrames = InRate * 10 / 1000;          // on ne réduit que si cette marge n'a jamais servi
+    private const int MaxConcealedPackets = 4;                   // 20 ms : au-delà, un silence s'entend moins qu'une répétition
     private const int HardSkipMarginFrames = InRate * 80 / 1000; // saut dur seulement si > 80 ms de retard
     private const long StableMs = 20_000;
 
@@ -37,6 +40,11 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     private readonly int _outputLatencyMs;
     private int _targetFrames = MinTargetFrames;
     private long _lastAdjustMs;
+    private long _lastUnderrunMs = long.MinValue / 2;
+    private int _growFrames = GrowFrames;
+    private int _minSpare = int.MaxValue; // plus petit reste observé dans le tampon pendant la période
+    private long _lastReadMs;
+    private volatile bool _failed;
 
     private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     private readonly StereoRing _ring = new(InRate);
@@ -64,6 +72,12 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     public float Volume { get; set; } = 1f;
     public float Peak { get; private set; }
     public string? Error { get; private set; }
+    /// <summary>La lecture ou l'écoute est morte (casque débranché, veille, port pris) : il faut recréer ce récepteur.</summary>
+    public bool Failed => _failed || (_out != null && _clock.ElapsedMilliseconds - Interlocked.Read(ref _lastReadMs) > 3000);
+    /// <summary>Identifiant Windows de la sortie ouverte, ou null.</summary>
+    public string? DeviceId { get; }
+    /// <summary>Paquets perdus sur le réseau et masqués par une répétition atténuée.</summary>
+    public int Concealed { get; private set; }
     /// <summary>Vrai si du son est arrivé dans la dernière seconde.</summary>
     public bool Receiving => _clock.ElapsedMilliseconds - Interlocked.Read(ref _lastPacketMs) < 1000;
     public IPAddress? Source => _source;
@@ -92,7 +106,7 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     public AudioLinkReceiver(int port, MMDevice? device, string threadName)
     {
         try { _socket.Bind(new IPEndPoint(IPAddress.Any, port)); }
-        catch (Exception ex) { Error = T($"Port {port} indisponible : ", $"Port {port} unavailable: ") + ex.Message; }
+        catch (Exception ex) { _failed = true; Error = T($"Port {port} indisponible : ", $"Port {port} unavailable: ") + ex.Message; }
 
         int outRate = InRate;
         int latencyMs = 20;
@@ -101,7 +115,7 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
         _device = device;
         if (_device != null)
         {
-            DeviceName = _device.FriendlyName;
+            try { DeviceName = _device.FriendlyName; DeviceId = _device.ID; } catch { /* périphérique retiré à l'instant */ }
             try
             {
                 int mixRate = _device.AudioClient.MixFormat.SampleRate;
@@ -126,10 +140,16 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
             try
             {
                 _out = new WasapiOut(_device, AudioClientShareMode.Shared, useEventSync, _outputLatencyMs);
+                _out.PlaybackStopped += (_, e) =>
+                {
+                    if (!_running) return;
+                    Error = T("Lecture interrompue : ", "Playback interrupted: ") + (e.Exception?.Message ?? T("sortie audio retirée", "audio output removed"));
+                    _failed = true;
+                };
                 _out.Init(this);
                 _out.Play();
             }
-            catch (Exception ex) { Error ??= "Lecture impossible : " + ex.Message; }
+            catch (Exception ex) { _failed = true; Error ??= T("Lecture impossible : ", "Playback failed: ") + ex.Message; }
         }
 
         _thread = new Thread(Listen) { IsBackground = true, Name = threadName, Priority = ThreadPriority.AboveNormal };
@@ -142,7 +162,10 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
         var pcm = new float[AudioPacket.Frames * 2];
         var from = new SocketAddress(AddressFamily.InterNetwork);
         var current = new SocketAddress(AddressFamily.InterNetwork);
-        bool hasCurrent = false;
+        bool hasCurrent = false, hasSeq = false;
+        uint expected = 0;
+        var last = new float[AudioPacket.Frames * 2];
+        int lastFrames = 0;
 
         while (_running)
         {
@@ -162,20 +185,68 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
                     from.Buffer.CopyTo(current.Buffer);
                     current.Size = from.Size;
                     hasCurrent = true;
+                    hasSeq = false;
                     _source = ((IPEndPoint)new IPEndPoint(IPAddress.Any, 0).Create(from)).Address;
                 }
+                bool resumed = now - Interlocked.Read(ref _lastPacketMs) >= 1000;
                 Interlocked.Exchange(ref _lastPacketMs, now);
                 Interlocked.Increment(ref _packetsReceived);
+
+                uint seq = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(4));
+                int gap = hasSeq && !resumed ? unchecked((int)(seq - expected)) : 0;
+                if (gap is < 0 and > -20) continue; // doublon, ou retardataire déjà remplacé
+                hasSeq = true;
+                expected = unchecked(seq + 1);
 
                 if (pcm.Length < frames * 2) pcm = new float[frames * 2];
                 var body = buffer.AsSpan(AudioPacket.HeaderSize);
                 for (int i = 0; i < frames * 2; i++)
                     pcm[i] = BinaryPrimitives.ReadInt16LittleEndian(body.Slice(i * 2)) / 32768f;
+
+                bool conceal = gap is > 0 and <= MaxConcealedPackets && lastFrames == frames;
+                if (last.Length < frames * 2) last = new float[frames * 2];
+                if (conceal)
+                {
+                    Conceal(last, frames, gap, pcm);
+                    Concealed += gap;
+                }
                 _ring.Write(pcm, frames);
+                Array.Copy(pcm, last, frames * 2);
+                lastFrames = frames;
             }
             catch when (!_running) { return; }
             catch (SocketException) { Thread.Sleep(200); }
             catch { /* paquet invalide */ }
+        }
+    }
+
+    /// <summary>
+    /// Comble des paquets perdus en rejouant le dernier bloc, à l'envers puis à l'endroit (la forme d'onde reste continue),
+    /// de plus en plus faible, puis raccorde en fondu le premier bloc bien reçu.
+    /// </summary>
+    private void Conceal(float[] last, int frames, int count, float[] next)
+    {
+        var fill = new float[frames * 2];
+        float gain = 1f, tailL = 0, tailR = 0;
+        for (int p = 0; p < count; p++)
+        {
+            float to = gain * 0.6f;
+            for (int i = 0; i < frames; i++)
+            {
+                int src = p % 2 == 0 ? frames - 1 - i : i;
+                float g = gain + (to - gain) * i / frames;
+                fill[i * 2] = tailL = last[src * 2] * g;
+                fill[i * 2 + 1] = tailR = last[src * 2 + 1] * g;
+            }
+            gain = to;
+            _ring.Write(fill, frames);
+        }
+        int fade = Math.Min(FadeSamples, frames);
+        for (int i = 0; i < fade; i++)
+        {
+            float g = (i + 1f) / (fade + 1f);
+            next[i * 2] = tailL * (1 - g) + next[i * 2] * g;
+            next[i * 2 + 1] = tailR * (1 - g) + next[i * 2 + 1] * g;
         }
     }
 
@@ -224,6 +295,7 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
     /// <summary>Appelé par WASAPI pour remplir le tampon de sortie à la fréquence native.</summary>
     public int Read(byte[] buffer, int offset, int count)
     {
+        Interlocked.Exchange(ref _lastReadMs, _clock.ElapsedMilliseconds);
         int outFrames = count / 8;
         if (outFrames <= 0) return 0;
 
@@ -366,14 +438,25 @@ internal sealed class AudioLinkReceiver : IDisposable, IWaveProvider
             if (Receiving)
             {
                 Underruns++;
-                _targetFrames = Math.Min(MaxTargetFrames, target + GrowFrames);
+                // Coupures rapprochées : le réseau est vraiment irrégulier, on prend de la marge plus vite.
+                _growFrames = now - _lastUnderrunMs < 5000 ? Math.Min(_growFrames * 2, MaxGrowFrames) : GrowFrames;
+                _lastUnderrunMs = now;
+                _targetFrames = Math.Min(MaxTargetFrames, target + _growFrames);
                 _lastAdjustMs = now;
+                _minSpare = int.MaxValue;
             }
         }
-        else if (target > minSafeTarget && now - _lastAdjustMs > StableMs)
+        else
         {
-            _targetFrames = Math.Max(minSafeTarget, target - ShrinkFrames);
-            _lastAdjustMs = now;
+            _minSpare = Math.Min(_minSpare, (_inEnd - _inStart) + _ring.Count);
+            if (now - _lastAdjustMs > StableMs)
+            {
+                // Ne réduit que la part du tampon qui n'a jamais servi : sinon on recrée la coupure qu'on vient d'absorber.
+                if (target > minSafeTarget && _minSpare != int.MaxValue && _minSpare > SpareFrames)
+                    _targetFrames = Math.Max(minSafeTarget, target - Math.Min(MaxShrinkFrames, (_minSpare - SpareFrames) / 2));
+                _lastAdjustMs = now;
+                _minSpare = int.MaxValue;
+            }
         }
 
         return outFrames * 8;

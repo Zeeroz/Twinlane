@@ -31,6 +31,7 @@ static const GUID kIID_ID3D11VideoDevice = {0x10EC4D5B, 0x975A, 0x4689, {0xB9, 0
 static const GUID kIID_ID3D11VideoContext = {0x61f21c45, 0x3c0e, 0x4a74, {0x9c, 0xea, 0x67, 0x10, 0x0d, 0x9a, 0xd5, 0xe4}};
 static const GUID kIID_ID3D10Multithread = {0x9B7E4E00, 0x342C, 0x4106, {0xA1, 0x9F, 0x4F, 0x27, 0x04, 0xF6, 0x89, 0xF0}};
 static const GUID kIID_IDXGIResource = {0x035f3ab4, 0x482e, 0x4e50, {0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}};
+static const GUID kIID_IDXGIFactory1 = {0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
 static const GUID kIID_IMFTransform = {0xbf94c121, 0x5b05, 0x4e6f, {0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d}};
 
 template <typename T>
@@ -70,9 +71,33 @@ bool MfD3D11Decoder::initDevice() {
     D3D_FEATURE_LEVEL gotLevel = D3D_FEATURE_LEVEL_11_0;
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
 
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+    // Les textures partagées ne s'ouvrent que sur la même carte graphique : on prend celle d'OBS.
+    IDXGIAdapter1 *adapter = nullptr;
+    if (hasAdapterLuid_) {
+        IDXGIFactory1 *factory = nullptr;
+        if (SUCCEEDED(CreateDXGIFactory1(kIID_IDXGIFactory1, reinterpret_cast<void **>(&factory))) && factory) {
+            IDXGIAdapter1 *cand = nullptr;
+            for (UINT i = 0; !adapter && factory->EnumAdapters1(i, &cand) == S_OK; ++i) {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(cand->GetDesc1(&desc)) && desc.AdapterLuid.LowPart == adapterLuid_.LowPart &&
+                    desc.AdapterLuid.HighPart == adapterLuid_.HighPart) {
+                    adapter = cand;
+                } else {
+                    cand->Release();
+                }
+                cand = nullptr;
+            }
+            factory->Release();
+        }
+    }
+
+    HRESULT hr = D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
                                    levels, 2, D3D11_SDK_VERSION, &device_, &gotLevel, &ctx_);
+    safeRelease(adapter);
     if (FAILED(hr) || !device_ || !ctx_) return false;
+
+    D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0};
+    device_->CreateQuery(&qd, &doneQuery_);
 
     ID3D10Multithread *mt = nullptr;
     if (SUCCEEDED(device_->QueryInterface(kIID_ID3D10Multithread, reinterpret_cast<void **>(&mt))) && mt) {
@@ -147,6 +172,9 @@ bool MfD3D11Decoder::openCodec(FlVideoCodec codec) {
         if (SUCCEEDED(MFCreateMediaType(&inType)) && inType) {
             inType->SetGUID(kMF_MT_MAJOR_TYPE, kMFMediaType_Video);
             inType->SetGUID(kMF_MT_SUBTYPE, subType);
+            // Les extensions HEVC et AV1 du Microsoft Store refusent de s'ouvrir sans taille d'image.
+            // La vraie taille est lue dans le flux, qui déclenche une renégociation si elle diffère.
+            if (codec != FlVideoCodec::H264) inType->SetUINT64(kMF_MT_FRAME_SIZE, (1920ull << 32) | 1080ull);
             hr = cand->SetInputType(0, inType, 0);
             inType->Release();
         } else {
@@ -219,6 +247,7 @@ bool MfD3D11Decoder::negotiateOutputType() {
 }
 
 bool MfD3D11Decoder::decodeFrame(const uint8_t *data, size_t size, FlVideoCodec codec, int64_t timestampUs, DecodedGpuFrame &out) {
+    needsMoreInput_ = false;
     if (!data || size == 0) return false;
     if (!codecOpen_ || activeCodec_ != codec) {
         if (!openCodec(codec)) return false;
@@ -276,6 +305,8 @@ bool MfD3D11Decoder::decodeFrame(const uint8_t *data, size_t size, FlVideoCodec 
             continue;
         }
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT || FAILED(hr) || !odb.pSample) {
+            needsMoreInput_ = hr == MF_E_TRANSFORM_NEED_MORE_INPUT && !produced;
+            if (providesSamples_ && odb.pSample) odb.pSample->Release();
             safeRelease(allocBuf);
             safeRelease(allocSample);
             break;
@@ -389,7 +420,7 @@ bool MfD3D11Decoder::ensureVideoProcessor(uint32_t inW, uint32_t inH, uint32_t o
     ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
     ovd.Texture2D.MipSlice = 0;
 
-    for (int i = 0; i < 2; ++i) {
+    for (uint32_t i = 0; i < kSharedSlots; ++i) {
         if (FAILED(device_->CreateTexture2D(&td, nullptr, &sharedTex_[i])) || !sharedTex_[i]) {
             releaseVideoProcessor();
             return false;
@@ -445,7 +476,7 @@ bool MfD3D11Decoder::blitNv12ToShared(ID3D11Texture2D *srcTex, uint32_t srcSlice
         return false;
 
     uint32_t slot = nextSlot_;
-    nextSlot_ ^= 1u;
+    nextSlot_ = (nextSlot_ + 1u) % kSharedSlots;
 
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
@@ -455,8 +486,8 @@ bool MfD3D11Decoder::blitNv12ToShared(ID3D11Texture2D *srcTex, uint32_t srcSlice
     inView->Release();
     if (FAILED(hr)) return false;
 
-    // Rend immédiatement le résultat visible au périphérique D3D11 d'OBS.
-    ctx_->Flush();
+    // OBS lit cette texture depuis un autre périphérique D3D11 : on ne la publie qu'une fois réellement écrite.
+    waitForGpu();
 
     out.sharedHandle = sharedHandles_[slot];
     out.slotIndex = slot;
@@ -466,9 +497,29 @@ bool MfD3D11Decoder::blitNv12ToShared(ID3D11Texture2D *srcTex, uint32_t srcSlice
     return true;
 }
 
+void MfD3D11Decoder::waitForGpu() {
+    if (!doneQuery_) {
+        ctx_->Flush();
+        return;
+    }
+    ctx_->End(doneQuery_);
+    ctx_->Flush();
+    // En pratique bien moins d'une milliseconde ; borné pour ne jamais bloquer la réception.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(12);
+    BOOL done = FALSE;
+    while (ctx_->GetData(doneQuery_, &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) {
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        SwitchToThread();
+    }
+}
+
+bool MfD3D11Decoder::deviceLost() const {
+    return device_ && device_->GetDeviceRemovedReason() != S_OK;
+}
+
 void MfD3D11Decoder::releaseVideoProcessor() {
     safeRelease(swUploadTex_);
-    for (int i = 0; i < 2; ++i) {
+    for (uint32_t i = 0; i < kSharedSlots; ++i) {
         safeRelease(outView_[i]);
         safeRelease(sharedTex_[i]);
         sharedHandles_[i] = 0;
@@ -497,6 +548,7 @@ void MfD3D11Decoder::closeCodec() {
 void MfD3D11Decoder::reset() {
     closeCodec();
     releaseVideoProcessor();
+    safeRelease(doneQuery_);
     safeRelease(dxgiMgr_);
     safeRelease(videoCtx_);
     safeRelease(videoDev_);

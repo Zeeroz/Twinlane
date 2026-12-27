@@ -31,6 +31,8 @@ internal sealed class AudioCaptureSource : IDisposable
     private readonly Action<float[], int>? _tap;
 
     public string DeviceName { get; }
+    /// <summary>Identifiant Windows du périphérique ouvert, ou null pour une capture par processus.</summary>
+    public string? EndpointId { get; }
     public float Volume { get; set; } = 1f;
     public bool Muted { get; set; }
     /// <summary>Crête du dernier bloc (après volume), pour le vumètre.</summary>
@@ -49,6 +51,7 @@ internal sealed class AudioCaptureSource : IDisposable
     {
         _device = device;
         DeviceName = name;
+        EndpointId = device?.ID;
         _capture = capture;
         _tap = tap;
 

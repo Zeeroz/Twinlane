@@ -56,7 +56,7 @@ public partial class MainWindow : FluentWindow
         new("AV1 (RTX 4000+)", (int)DirectVideoCodec.Av1),
     };
 
-    private readonly Choice[] BitrateChoices = new[] { 40, 60, 80, 120, 150 }
+    private readonly Choice[] BitrateChoices = new[] { 15, 20, 30, 40, 60, 80, 120, 150 }
         .Select(b => new Choice(T($"{b} Mb/s", $"{b} Mbps"), b)).ToArray();
 
     private readonly AppSettings _s = App.Settings;
@@ -547,7 +547,7 @@ public partial class MainWindow : FluentWindow
             _fpsButtons[1].Radio.IsChecked = true;
 
         CodecCombo.SelectedItem = CodecChoices.FirstOrDefault(c => c.Value == (int)_s.DirectCodec) ?? CodecChoices[0];
-        BitrateCombo.SelectedItem = BitrateChoices.FirstOrDefault(b => b.Value == _s.DirectBitrateMbps) ?? BitrateChoices[2];
+        BitrateCombo.SelectedItem = BitrateChoices.FirstOrDefault(b => b.Value == _s.DirectBitrateMbps) ?? BitrateChoices.First(b => b.Value == 80);
 
         SystemAudioSwitch.IsChecked = _s.SystemAudio;
         SystemVolume.Value = _s.SystemVolume;
@@ -1077,7 +1077,7 @@ public partial class MainWindow : FluentWindow
                 : T($"{dropped} images perdues", $"{dropped} dropped frames");
             if (dropped == 0) dropPart = T("0 image perdue", "0 dropped frames");
 
-            LinkDetailsText.Text = $"{CodecLabel(_engine.ActiveCodec)} · {_s.DirectBitrateMbps} {T("Mb/s", "Mbps")} · {encPart} · CPU {_lastCpuPct:0.0} % · {dropPart}";
+            LinkDetailsText.Text = $"{CodecLabel(_engine.ActiveCodec)} · {(_engine.CurrentBitrateMbps > 0 ? _engine.CurrentBitrateMbps : _s.DirectBitrateMbps)} {T("Mb/s", "Mbps")} · {encPart} · CPU {_lastCpuPct:0.0} % · {dropPart}";
         }
     }
 

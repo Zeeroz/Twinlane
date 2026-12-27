@@ -7,6 +7,7 @@
 #include <initguid.h>
 
 #include "../Twinlane.ObsPlugin/fl_protocol.hpp"
+#include "../Twinlane.ObsPlugin/frame_assembler.hpp"
 #include "nv12_decoder.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -55,6 +57,13 @@ void camLog(const char *fmt, ...) {
 
     FILE *f = std::fopen(logPath.c_str(), "a");
     if (!f) return;
+    // Garde le journal petit : il est écrit dans Discord, OBS, les navigateurs…
+    std::fseek(f, 0, SEEK_END);
+    if (std::ftell(f) > 1024 * 1024) {
+        std::fclose(f);
+        f = std::fopen(logPath.c_str(), "w");
+        if (!f) return;
+    }
     SYSTEMTIME st{};
     GetLocalTime(&st);
     std::fprintf(f, "%02d:%02d:%02d.%03d [pid=%lu] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentProcessId());
@@ -446,8 +455,9 @@ public:
 
     void start() {
         if (running_.exchange(true)) return;
-        discThread_ = std::thread([this] { discoveryLoop(); });
-        rxThread_ = std::thread([this] { receiveLoop(); });
+        // Ces threads vivent dans Discord, OBS ou un navigateur : une exception y fermerait l'application hôte.
+        discThread_ = std::thread([this] { runGuarded("discovery", discSock_, [this] { discoveryLoop(); }); });
+        rxThread_ = std::thread([this] { runGuarded("receive", rxSock_, [this] { receiveLoop(); }); });
     }
 
     void stop() {
@@ -472,6 +482,22 @@ public:
     }
 
 private:
+    template <typename Fn>
+    void runGuarded(const char *name, std::atomic<SOCKET> &sock, Fn body) {
+        while (running_.load()) {
+            try {
+                body();
+            } catch (const std::exception &ex) {
+                camLog("%s thread error: %s", name, ex.what());
+            } catch (...) {
+                camLog("%s thread error", name);
+            }
+            SOCKET s = sock.exchange(INVALID_SOCKET);
+            if (s != INVALID_SOCKET) closesocket(s);
+            for (int i = 0; i < 20 && running_.load(); ++i) Sleep(50);
+        }
+    }
+
     void discoveryLoop() {
         SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (s == INVALID_SOCKET) return;
@@ -485,7 +511,8 @@ private:
         addr.sin_addr.s_addr = htonl(INADDR_ANY);
         addr.sin_port = htons(static_cast<u_short>(twinlane::kFlDiscoveryPort));
         if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
-            camLog("discovery bind(47810) failed WSA=%d (fallback game-peer.txt actif)", WSAGetLastError());
+            if (!bindFailureLogged_) camLog("discovery bind(47810) failed WSA=%d (fallback game-peer.txt actif)", WSAGetLastError());
+            bindFailureLogged_ = true;
             closesocket(s);
             return;
         }
@@ -499,7 +526,11 @@ private:
             sockaddr_in from{};
             int fromLen = sizeof(from);
             int n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr *>(&from), &fromLen);
-            if (n <= 0) continue;
+            if (n <= 0) {
+                const int err = n < 0 ? WSAGetLastError() : 0;
+                if (n == 0 || err == WSAETIMEDOUT || err == WSAEMSGSIZE || err == WSAECONNRESET) continue;
+                break;
+            }
             buf[n] = '\0';
 
             std::vector<std::string> parts;
@@ -541,6 +572,24 @@ private:
                reinterpret_cast<const sockaddr *>(&dst), sizeof(dst));
     }
 
+    static void sendNack(SOCKET s, const sockaddr_in &dst, const twinlane::FrameAssembler::Nack &nack) {
+        uint8_t pkt[sizeof(twinlane::FlPacketHeader) + twinlane::FrameAssembler::kMaxNackEntries * 2];
+        twinlane::FlPacketHeader hdr{};
+        hdr.magic = twinlane::kFlMagic;
+        hdr.type = static_cast<uint8_t>(twinlane::FlPacketType::Nack);
+        hdr.frameId = nack.frameId;
+        hdr.chunkIdx = static_cast<uint16_t>(nack.chunks.size());
+        std::memcpy(pkt, &hdr, sizeof(hdr));
+        const size_t body = nack.chunks.size() * 2;
+        if (body) std::memcpy(pkt + sizeof(hdr), nack.chunks.data(), body);
+        sendto(s, reinterpret_cast<const char *>(pkt), static_cast<int>(sizeof(hdr) + body), 0,
+               reinterpret_cast<const sockaddr *>(&dst), sizeof(dst));
+    }
+
+    static int64_t steadyUs(std::chrono::steady_clock::time_point t) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
+    }
+
     bool pickTarget(sockaddr_in &outAddr, std::string &outSource) {
         {
             std::lock_guard<std::mutex> lk(peerMu_);
@@ -574,12 +623,13 @@ private:
     }
 
     void receiveLoop() {
-        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        struct ComScope {
+            HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            ~ComScope() { if (SUCCEEDED(hr)) CoUninitialize(); }
+        } com;
         SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (s == INVALID_SOCKET) {
-            CoUninitialize();
-            return;
-        }
+        if (s == INVALID_SOCKET) return;
+        rxSock_.store(s);
         int rcvBuf = 4 * 1024 * 1024;
         setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char *>(&rcvBuf), sizeof(rcvBuf));
         DWORD tv = 80;
@@ -592,23 +642,17 @@ private:
         local.sin_family = AF_INET;
         local.sin_addr.s_addr = htonl(INADDR_ANY);
         local.sin_port = 0;
-        bind(s, reinterpret_cast<sockaddr *>(&local), sizeof(local));
-        rxSock_.store(s);
+        if (bind(s, reinterpret_cast<sockaddr *>(&local), sizeof(local)) != 0) return;
 
         twinlane::Nv12Decoder decoder;
         std::vector<uint8_t> pktBuf(2048);
-        std::vector<uint8_t> frameBuf;
-        std::vector<uint8_t> chunkMap;
+        twinlane::FrameAssembler assembler;
+        twinlane::FrameAssembler::Frame frame;
+        std::vector<twinlane::FrameAssembler::Nack> nacks;
+        int decodeFailures = 0;
+        int emptyDecodes = 0;
         std::vector<uint8_t> decodedNv12;
 
-        uint32_t curFrameId = 0;
-        uint16_t curChunkCount = 0;
-        uint16_t curReceived = 0;
-        size_t curMaxSize = 0;
-        uint8_t curFlags = 0;
-        twinlane::FlVideoCodec curCodec = twinlane::FlVideoCodec::H264;
-        int64_t curTsUs = 0;
-        bool needKeyFrame = true;
         bool wasLive = false;
 
         sockaddr_in targetAddr{};
@@ -616,6 +660,8 @@ private:
         auto lastSub = std::chrono::steady_clock::time_point{};
         auto lastIdrReq = std::chrono::steady_clock::time_point{};
         auto lastRx = std::chrono::steady_clock::time_point{};
+        sockaddr_in srcAddr{};
+        bool hasSrc = false;
 
         auto markOffline = [&]() {
             {
@@ -623,12 +669,56 @@ private:
                 live_ = false;
             }
             wasLive = false;
-            curFrameId = 0;
-            curChunkCount = 0;
-            curReceived = 0;
-            curMaxSize = 0;
-            needKeyFrame = true;
+            assembler.reset();
+            decodeFailures = emptyDecodes = 0;
+            hasSrc = false;
             decoder.reset();
+        };
+
+        auto requestIdr = [&](std::chrono::steady_clock::time_point t) {
+            if (!hasTarget || std::chrono::duration_cast<std::chrono::milliseconds>(t - lastIdrReq).count() <= 150) return;
+            lastIdrReq = t;
+            sendControl(s, targetAddr, twinlane::FlPacketType::IdrRequest);
+        };
+
+        auto decodeAndPublish = [&]() -> bool {
+            uint32_t dw = 0, dh = 0;
+            if (decoder.decodeToNv12(frame.data.data(), frame.size, frame.codec, frame.timestampUs, decodedNv12, dw, dh)) {
+                decodeFailures = emptyDecodes = 0;
+                if (!wasLive) camLog("Live video decoded: %ux%u (codec=%u)", dw, dh, static_cast<unsigned>(frame.codec));
+                wasLive = true;
+                std::lock_guard<std::mutex> lk(frameMu_);
+                nv12_.swap(decodedNv12);
+                width_ = dw;
+                height_ = dh;
+                live_ = true;
+                seq_++;
+                return true;
+            }
+            // Un décodeur peut avaler quelques images avant de produire la première : ce n'est pas une panne.
+            if (decoder.needsMoreInput() && ++emptyDecodes < 8) return true;
+            emptyDecodes = 0;
+            decodeFailures++;
+            if (decodeFailures <= 3 || decodeFailures % 100 == 0)
+                camLog("Decode failed (codec=%u, bytes=%zu, key=%d)", static_cast<unsigned>(frame.codec), frame.size, frame.isKey() ? 1 : 0);
+            assembler.requireKeyFrame();
+            if (decoder.deviceLost() || decodeFailures == 3 || decodeFailures % 20 == 0) decoder.resetDevice();
+            requestIdr(std::chrono::steady_clock::now());
+            return false;
+        };
+
+        auto processVideo = [&](std::chrono::steady_clock::time_point t) {
+            if (assembler.consumeSessionChange()) {
+                decodeFailures = emptyDecodes = 0;
+                decoder.reset();
+            }
+            while (assembler.pop(frame, steadyUs(std::chrono::steady_clock::now()))) {
+                if (!decodeAndPublish()) break;
+            }
+            nacks.clear();
+            assembler.collectNacks(steadyUs(t), nacks);
+            for (const auto &nk : nacks) sendNack(s, targetAddr, nk);
+            if (assembler.needKeyFrame()) requestIdr(t);
         };
 
         while (running_.load()) {
@@ -661,110 +751,65 @@ private:
                 markOffline();
             }
 
+            // Image incomplète en attente : réveil rapide pour redemander les paquets perdus sans attendre l'image suivante.
+            if (assembler.hasPending()) {
+                fd_set rd;
+                FD_ZERO(&rd);
+                FD_SET(s, &rd);
+                timeval wait{0, 2000};
+                if (select(0, &rd, nullptr, nullptr, &wait) == 0) {
+                    processVideo(std::chrono::steady_clock::now());
+                    continue;
+                }
+            }
+
             sockaddr_in from{};
             int fromLen = sizeof(from);
             int n = recvfrom(s, reinterpret_cast<char *>(pktBuf.data()), static_cast<int>(pktBuf.size()), 0,
                              reinterpret_cast<sockaddr *>(&from), &fromLen);
+            if (n < 0) {
+                const int err = WSAGetLastError();
+                if (err == WSAETIMEDOUT || err == WSAEMSGSIZE || err == WSAECONNRESET) continue;
+                if (running_.load()) {
+                    camLog("receive socket lost WSA=%d, reopening", err);
+                    markOffline();
+                }
+                break;
+            }
             if (n < static_cast<int>(sizeof(twinlane::FlPacketHeader))) continue;
 
             twinlane::FlPacketHeader hdr{};
             std::memcpy(&hdr, pktBuf.data(), sizeof(hdr));
-            if (hdr.magic != twinlane::kFlMagic) continue;
+            if (hdr.magic != twinlane::kFlMagic || !hasTarget || from.sin_port != targetAddr.sin_port) continue;
+
+            // Le PC de jeu peut répondre depuis une autre de ses cartes réseau : on suit la première adresse qui émet.
+            const auto rxNow = std::chrono::steady_clock::now();
+            if (!hasSrc || from.sin_addr.s_addr != srcAddr.sin_addr.s_addr) {
+                if (hasSrc && std::chrono::duration_cast<std::chrono::milliseconds>(rxNow - lastRx).count() < 1000) continue;
+                srcAddr = from;
+                hasSrc = true;
+            }
 
             auto ptype = static_cast<twinlane::FlPacketType>(hdr.type);
             if (ptype == twinlane::FlPacketType::StreamStopped) {
                 markOffline();
                 continue;
             }
-            if (ptype != twinlane::FlPacketType::VideoChunk || hdr.chunkCount == 0 || hdr.chunkIdx >= hdr.chunkCount)
-                continue;
+            if (ptype != twinlane::FlPacketType::VideoChunk) continue;
 
-            lastRx = std::chrono::steady_clock::now();
-            const uint8_t *payload = pktBuf.data() + sizeof(twinlane::FlPacketHeader);
-            size_t payloadLen = static_cast<size_t>(n) - sizeof(twinlane::FlPacketHeader);
-
-            if (hdr.frameId != curFrameId) {
-                int32_t delta = static_cast<int32_t>(hdr.frameId - curFrameId);
-                if (curFrameId != 0 && delta < 0) {
-                    if (((hdr.flags & twinlane::kFlFlagKeyFrame) != 0) && (hdr.frameId <= 16 || delta < -30)) {
-                        curFrameId = 0;
-                        curChunkCount = 0;
-                        curReceived = 0;
-                        needKeyFrame = true;
-                        decoder.reset();
-                    } else {
-                        continue;
-                    }
-                }
-                if (curChunkCount > 0 && curReceived < curChunkCount) {
-                    needKeyFrame = true;
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
-                        lastIdrReq = lastRx;
-                        sendControl(s, targetAddr, twinlane::FlPacketType::IdrRequest);
-                    }
-                }
-                curFrameId = hdr.frameId;
-                curChunkCount = hdr.chunkCount;
-                curReceived = 0;
-                curMaxSize = 0;
-                curFlags = hdr.flags;
-                curCodec = static_cast<twinlane::FlVideoCodec>(hdr.codec);
-                curTsUs = hdr.timestampUs;
-
-                size_t needed = static_cast<size_t>(curChunkCount) * twinlane::kFlMaxChunkPayload;
-                if (frameBuf.size() < needed) frameBuf.resize(needed);
-                chunkMap.assign(curChunkCount, 0);
-            }
-
-            if (chunkMap[hdr.chunkIdx] == 0) {
-                chunkMap[hdr.chunkIdx] = 1;
-                size_t off = static_cast<size_t>(hdr.chunkIdx) * twinlane::kFlMaxChunkPayload;
-                if (off + payloadLen > frameBuf.size()) frameBuf.resize(off + payloadLen);
-                std::memcpy(frameBuf.data() + off, payload, payloadLen);
-                if (off + payloadLen > curMaxSize) curMaxSize = off + payloadLen;
-                curReceived++;
-            }
-
-            if (curReceived == curChunkCount) {
-                curChunkCount = 0;
-                bool isKey = (curFlags & twinlane::kFlFlagKeyFrame) != 0;
-                if (needKeyFrame && !isKey) {
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
-                        lastIdrReq = lastRx;
-                        sendControl(s, targetAddr, twinlane::FlPacketType::IdrRequest);
-                    }
-                    continue;
-                }
-
-                uint32_t dw = 0, dh = 0;
-                if (decoder.decodeToNv12(frameBuf.data(), curMaxSize, curCodec, curTsUs, decodedNv12, dw, dh)) {
-                    needKeyFrame = false;
-                    if (!wasLive) camLog("Live video decoded: %ux%u (codec=%u)", dw, dh, static_cast<unsigned>(curCodec));
-                    wasLive = true;
-                    std::lock_guard<std::mutex> lk(frameMu_);
-                    nv12_.swap(decodedNv12);
-                    width_ = dw;
-                    height_ = dh;
-                    live_ = true;
-                    seq_++;
-                } else {
-                    if (isKey) camLog("Decode failed on keyframe (codec=%u, bytes=%zu)", static_cast<unsigned>(curCodec), curMaxSize);
-                    needKeyFrame = true;
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 200) {
-                        lastIdrReq = lastRx;
-                        sendControl(s, targetAddr, twinlane::FlPacketType::IdrRequest);
-                    }
-                }
-            }
+            lastRx = rxNow;
+            assembler.push(hdr, pktBuf.data() + sizeof(twinlane::FlPacketHeader),
+                           static_cast<size_t>(n) - sizeof(twinlane::FlPacketHeader), steadyUs(lastRx));
+            processVideo(lastRx);
         }
 
         if (hasTarget) sendControl(s, targetAddr, twinlane::FlPacketType::Unsubscribe);
         decoder.reset();
         SOCKET cur = rxSock_.exchange(INVALID_SOCKET);
         if (cur != INVALID_SOCKET) closesocket(cur);
-        CoUninitialize();
     }
 
+    bool bindFailureLogged_ = false; // thread de découverte uniquement
     std::atomic<bool> running_{false};
     std::atomic<SOCKET> discSock_{INVALID_SOCKET};
     std::atomic<SOCKET> rxSock_{INVALID_SOCKET};

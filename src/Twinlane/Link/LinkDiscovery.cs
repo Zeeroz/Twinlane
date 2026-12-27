@@ -39,6 +39,7 @@ internal sealed class LinkDiscovery : IDisposable
     private readonly Thread _rxThread;
     private readonly Thread _txThread;
     private volatile bool _running = true;
+    private volatile bool _bound;
 
     public PcRole Role { get; set; }
     /// <summary>PC de jeu : demande au PC de stream de lui envoyer son son.</summary>
@@ -58,8 +59,7 @@ internal sealed class LinkDiscovery : IDisposable
         _rx = new UdpClient { ExclusiveAddressUse = false };
         _rx.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         _rx.EnableBroadcast = true;
-        try { _rx.Client.Bind(new IPEndPoint(IPAddress.Any, BeaconPort)); }
-        catch (Exception ex) { Error = T("Découverte réseau indisponible : ", "Network discovery unavailable: ") + ex.Message; Log.Error(Error); }
+        TryBind();
 
         _loopTx = new UdpClient { EnableBroadcast = true };
 
@@ -67,6 +67,23 @@ internal sealed class LinkDiscovery : IDisposable
         _txThread = new Thread(Announce) { IsBackground = true, Name = "Twinlane découverte (annonce)" };
         _rxThread.Start();
         _txThread.Start();
+    }
+
+    private bool TryBind()
+    {
+        try
+        {
+            _rx.Client.Bind(new IPEndPoint(IPAddress.Any, BeaconPort));
+            if (Error != null) Log.Info("Découverte réseau rétablie");
+            Error = null;
+            _bound = true;
+        }
+        catch (Exception ex)
+        {
+            if (Error == null) Log.Warn("Découverte réseau indisponible, nouvelle tentative toutes les 2 s : " + ex.Message);
+            Error = T("Découverte réseau indisponible : ", "Network discovery unavailable: ") + ex.Message;
+        }
+        return _bound;
     }
 
     /// <summary>Les pairs encore actifs ayant ce rôle.</summary>
@@ -164,6 +181,11 @@ internal sealed class LinkDiscovery : IDisposable
         {
             try
             {
+                if (!_bound && !TryBind())
+                {
+                    for (int i = 0; i < 20 && _running; i++) Thread.Sleep(100);
+                    continue;
+                }
                 var data = _rx.Receive(ref from);
                 var parts = Encoding.UTF8.GetString(data).Split('|');
                 if (parts.Length < 5 || parts[0] != Magic || parts[1] == _instanceId) continue;
@@ -176,7 +198,12 @@ internal sealed class LinkDiscovery : IDisposable
                     parts.Length > 6 && parts[6] == "1",
                     parts.Length > 9 && parts[9] == "1");
                 if (!_peers.ContainsKey(peer.InstanceId))
+                {
+                    // Chaque redémarrage de Twinlane change d'identifiant : on oublie les anciens.
+                    foreach (var old in _peers.Values.Where(p => DateTime.UtcNow - p.LastSeenUtc > TimeSpan.FromMinutes(1)).ToList())
+                        _peers.TryRemove(old.InstanceId, out _);
                     Log.Info($"Découverte : {peer.Machine} ({peer.Role}, {peer.Address}) retour={peer.WantsReturn} micro={peer.WantsMic}");
+                }
                 _peers[peer.InstanceId] = peer;
                 if (role == PcRole.Game)
                 {

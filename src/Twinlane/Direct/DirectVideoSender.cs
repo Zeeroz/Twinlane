@@ -14,6 +14,7 @@ namespace Twinlane.Direct;
 /// Serveur UDP ultra-basse latence côté PC de jeu :
 /// - Reçoit les abonnements (Subscribe / Ping / IdrRequest) des plugins OBS sur le réseau local.
 /// - Découpe et envoie immédiatement chaque image encodée GPU (Annex-B) et chaque bloc audio de 5 ms.
+/// - Garde les dernières images en mémoire pour renvoyer les paquets perdus à la demande (Nack).
 /// - Zéro allocation par paquet sur le chemin chaud.
 /// </summary>
 internal sealed class DirectVideoSender : IDisposable
@@ -25,7 +26,20 @@ internal sealed class DirectVideoSender : IDisposable
         public long LastSeenMs;
     }
 
+    /// <summary>Une image envoyée, gardée pour les demandes de renvoi.</summary>
+    private sealed class SentFrame
+    {
+        public byte[] Data = Array.Empty<byte>();
+        public int Length;
+        public uint Id;
+        public byte Flags;
+        public DirectVideoCodec Codec;
+        public long TimestampUs;
+    }
+
     private const long SubscriberTimeoutMs = 4500;
+    private const int HistoryFrames = 32; // même profondeur que la fenêtre de réception
+    private const int MaxResendPer100Ms = 1500; // ~160 Mb/s : un réseau saturé ne doit pas être aggravé par les renvois
 
     private readonly Socket _socket;
     private readonly ConcurrentDictionary<string, Subscriber> _subscribers = new();
@@ -34,6 +48,15 @@ internal sealed class DirectVideoSender : IDisposable
     private readonly byte[] _videoPacket = new byte[DirectProtocol.MaxPacketSize];
     private readonly byte[] _audioPacket = new byte[DirectProtocol.HeaderSize + DirectProtocol.AudioBlockFrames * 4];
     private readonly object _audioSendGate = new();
+
+    private readonly SentFrame[] _history = Enumerable.Range(0, HistoryFrames).Select(_ => new SentFrame()).ToArray();
+    private readonly object _historyGate = new();
+    private readonly byte[] _resendPacket = new byte[DirectProtocol.MaxPacketSize]; // thread de contrôle uniquement
+    private readonly byte _session = (byte)Random.Shared.Next(1, 256);
+    private long _resendWindowMs;
+    private int _resendInWindow;
+    private long _chunksResent;
+    private long _sendErrors;
 
     private volatile bool _running = true;
     private volatile SocketAddress[] _targets = Array.Empty<SocketAddress>();
@@ -73,20 +96,32 @@ internal sealed class DirectVideoSender : IDisposable
     public long AudioPacketsSent => Interlocked.Read(ref _audioPacketsSent);
     public long IdrRequestsReceived => Interlocked.Read(ref _idrRequestsReceived);
     public long KeyFramesSent => Interlocked.Read(ref _keyFramesSent);
+    /// <summary>Paquets vidéo renvoyés parce qu'un récepteur ne les a pas reçus.</summary>
+    public long ChunksResent => Interlocked.Read(ref _chunksResent);
+    public long SendErrors => Interlocked.Read(ref _sendErrors);
     public long PingCount => Interlocked.Read(ref _pingCount);
     public int ConsumeMaxFrameBytes() => Interlocked.Exchange(ref _maxFrameBytes, 0);
     public double AvgEncodeMs => Volatile.Read(ref _avgEncodeUs) / 1000.0;
 
-    public DirectVideoSender(int port = DirectProtocol.DefaultPort)
+    /// <param name="bind">Adresse d'écoute (toutes par défaut ; boucle locale pour les tests).</param>
+    public DirectVideoSender(int port = DirectProtocol.DefaultPort, IPAddress? bind = null)
     {
         Port = port;
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        _socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        // Port exclusif : deux programmes sur le même port se voleraient les paquets en silence.
+        _socket.ExclusiveAddressUse = true;
         _socket.SendBufferSize = 4 * 1024 * 1024;
         _socket.ReceiveBufferSize = 256 * 1024;
         // Sur Windows, empêche SIO_UDP_CONNRESET de lever SocketException quand un client ferme son socket.
         try { _socket.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { /* ignoré */ }
-        _socket.Bind(new IPEndPoint(IPAddress.Any, port));
+        try { _socket.Bind(new IPEndPoint(bind ?? IPAddress.Any, port)); }
+        catch (SocketException ex)
+        {
+            _socket.Dispose();
+            throw new InvalidOperationException(Loc.T(
+                $"Le port UDP {port} est déjà utilisé par un autre programme (ou un autre Twinlane). Ferme-le puis réessaie.",
+                $"UDP port {port} is already used by another program (or another Twinlane). Close it and try again."), ex);
+        }
 
         _rxThread = new Thread(ReceiveLoop)
         {
@@ -131,12 +166,25 @@ internal sealed class DirectVideoSender : IDisposable
         int prevMax = Volatile.Read(ref _maxFrameBytes);
         if (data.Length > prevMax) Interlocked.CompareExchange(ref _maxFrameBytes, data.Length, prevMax);
 
+        // Mémorisée avant l'envoi : une demande de renvoi peut arriver pendant que l'image part encore.
+        lock (_historyGate)
+        {
+            var h = _history[frameId % HistoryFrames];
+            if (h.Data.Length < data.Length) h.Data = new byte[data.Length + data.Length / 4];
+            data.CopyTo(h.Data);
+            h.Length = data.Length;
+            h.Id = frameId;
+            h.Flags = flags;
+            h.Codec = codec;
+            h.TimestampUs = timestampUs;
+        }
+
         int offset = 0;
         for (int i = 0; i < chunkCount; i++)
         {
             int len = Math.Min(DirectProtocol.MaxChunkPayload, data.Length - offset);
             DirectProtocol.WriteHeader(_videoPacket, DirectPacketType.VideoChunk, flags, codec,
-                frameId, (ushort)i, (ushort)chunkCount, timestampUs);
+                frameId, (ushort)i, (ushort)chunkCount, timestampUs, _session);
             data.Slice(offset, len).CopyTo(_videoPacket.AsSpan(DirectProtocol.HeaderSize));
             offset += len;
 
@@ -150,9 +198,50 @@ internal sealed class DirectVideoSender : IDisposable
                     Interlocked.Add(ref _bytesSent, packetLen);
                     Interlocked.Increment(ref _packetsSent);
                 }
-                catch { /* réseau momentanément indisponible */ }
+                catch (SocketException) { Interlocked.Increment(ref _sendErrors); /* réseau momentanément indisponible */ }
+                catch (ObjectDisposedException) { return; }
             }
         }
+    }
+
+    /// <summary>Renvoie les paquets demandés par un récepteur (thread de contrôle).</summary>
+    private void Resend(ReadOnlySpan<byte> request, uint frameId, int entries, SocketAddress target)
+    {
+        if (entries * 2 > request.Length) return;
+        if (entries > 0)
+        {
+            for (int i = 0; i < entries; i++)
+                if (!ResendChunk(frameId, BinaryPrimitives.ReadUInt16LittleEndian(request.Slice(i * 2, 2)), target)) return;
+        }
+        else
+        {
+            for (int i = 0; i <= ushort.MaxValue; i++)
+                if (!ResendChunk(frameId, i, target)) return;
+        }
+    }
+
+    private bool ResendChunk(uint frameId, int index, SocketAddress target)
+    {
+        long now = _clock.ElapsedMilliseconds;
+        if (now - _resendWindowMs >= 100) { _resendWindowMs = now; _resendInWindow = 0; }
+        if (_resendInWindow >= MaxResendPer100Ms) return false;
+
+        int len;
+        lock (_historyGate)
+        {
+            var h = _history[frameId % HistoryFrames];
+            int offset = index * DirectProtocol.MaxChunkPayload;
+            if (h.Id != frameId || h.Length == 0 || offset >= h.Length) return false;
+            len = Math.Min(DirectProtocol.MaxChunkPayload, h.Length - offset);
+            int count = (h.Length + DirectProtocol.MaxChunkPayload - 1) / DirectProtocol.MaxChunkPayload;
+            DirectProtocol.WriteHeader(_resendPacket, DirectPacketType.VideoChunk, h.Flags, h.Codec,
+                frameId, (ushort)index, (ushort)count, h.TimestampUs, _session);
+            h.Data.AsSpan(offset, len).CopyTo(_resendPacket.AsSpan(DirectProtocol.HeaderSize));
+        }
+        _socket.SendTo(_resendPacket.AsSpan(0, DirectProtocol.HeaderSize + len), SocketFlags.None, target);
+        _resendInWindow++;
+        Interlocked.Increment(ref _chunksResent);
+        return true;
     }
 
     /// <summary>Envoie un bloc audio stéréo PCM 16 bits (5 ms = 240 trames @ 48 kHz) dans le même flux Direct.</summary>
@@ -202,7 +291,7 @@ internal sealed class DirectVideoSender : IDisposable
 
     private void ReceiveLoop()
     {
-        var buf = new byte[256];
+        var buf = new byte[2048];
         var pong = new byte[DirectProtocol.HeaderSize + 4];
         EndPoint remote = new IPEndPoint(IPAddress.Any, 0);
 
@@ -213,7 +302,7 @@ internal sealed class DirectVideoSender : IDisposable
                 int len = _socket.ReceiveFrom(buf, ref remote);
                 if (remote is not IPEndPoint ep) continue;
                 if (!DirectProtocol.TryReadHeader(buf.AsSpan(0, len),
-                        out var type, out _, out _, out var frameId, out _, out _, out var tsUs))
+                        out var type, out _, out _, out var frameId, out var entries, out _, out var tsUs))
                     continue;
 
                 string key = ep.ToString();
@@ -249,9 +338,18 @@ internal sealed class DirectVideoSender : IDisposable
                     }
                     case DirectPacketType.IdrRequest:
                     {
-                        if (_subscribers.TryGetValue(key, out var sub)) sub.LastSeenMs = nowMs;
+                        if (!_subscribers.TryGetValue(key, out var sub)) break;
+                        sub.LastSeenMs = nowMs;
                         Interlocked.Exchange(ref _idrRequested, 1);
                         Interlocked.Increment(ref _idrRequestsReceived);
+                        break;
+                    }
+                    case DirectPacketType.Nack:
+                    {
+                        // Réservé aux abonnés : le serveur ne renvoie jamais de vidéo à une adresse inconnue.
+                        if (!_subscribers.TryGetValue(key, out var sub)) break;
+                        sub.LastSeenMs = nowMs;
+                        Resend(buf.AsSpan(DirectProtocol.HeaderSize, len - DirectProtocol.HeaderSize), frameId, entries, sub.Address);
                         break;
                     }
                     case DirectPacketType.Ping:

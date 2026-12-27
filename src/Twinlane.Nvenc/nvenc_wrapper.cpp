@@ -27,6 +27,8 @@ struct NvencSession {
     int codec = 1; // 1=H264, 2=HEVC, 3=AV1
     uint64_t frameIdx = 0;
     bool intraRefreshActive = false;
+    NV_ENC_CONFIG cfg{};              // conservés pour changer le débit en direct
+    NV_ENC_INITIALIZE_PARAMS init{};
     char lastError[256] = {};
 
     void setError(const char *msg, NVENCSTATUS st = NV_ENC_SUCCESS) {
@@ -200,7 +202,8 @@ __declspec(dllexport) void *fl_nvenc_create(
         return nullptr;
     }
 
-    NV_ENC_CONFIG cfg = presetCfg.presetCfg;
+    NV_ENC_CONFIG &cfg = s->cfg;
+    cfg = presetCfg.presetCfg;
     cfg.version = NV_ENC_CONFIG_VER;
     cfg.frameIntervalP = 1; // Zéro B-frame (latence minimale)
 
@@ -275,7 +278,7 @@ __declspec(dllexport) void *fl_nvenc_create(
         }
     }
 
-    NV_ENC_INITIALIZE_PARAMS initParams{};
+    NV_ENC_INITIALIZE_PARAMS &initParams = s->init;
     initParams.version = NV_ENC_INITIALIZE_PARAMS_VER;
     initParams.encodeGUID = codecGuid;
     initParams.presetGUID = NV_ENC_PRESET_P1_GUID;
@@ -314,6 +317,31 @@ __declspec(dllexport) void *fl_nvenc_create(
 __declspec(dllexport) int fl_nvenc_has_intra_refresh(void *handle) {
     auto *s = static_cast<NvencSession *>(handle);
     return (s && s->intraRefreshActive) ? 1 : 0;
+}
+
+/// Change le débit sans recréer l'encodeur ni produire d'image clé. Retourne 0 si le pilote accepte.
+__declspec(dllexport) int fl_nvenc_set_bitrate(void *handle, uint32_t bitrateBps) {
+    auto *s = static_cast<NvencSession *>(handle);
+    if (!s || !s->encoder || !s->fn.nvEncReconfigureEncoder || bitrateBps == 0) return -1;
+
+    const NV_ENC_RC_PARAMS previous = s->cfg.rcParams;
+    s->cfg.rcParams.averageBitRate = bitrateBps;
+    s->cfg.rcParams.maxBitRate = bitrateBps;
+    s->cfg.rcParams.vbvBufferSize = bitrateBps / s->fps;
+    s->cfg.rcParams.vbvInitialDelay = s->cfg.rcParams.vbvBufferSize;
+
+    NV_ENC_RECONFIGURE_PARAMS rp{};
+    rp.version = NV_ENC_RECONFIGURE_PARAMS_VER;
+    rp.reInitEncodeParams = s->init;
+    rp.reInitEncodeParams.encodeConfig = &s->cfg;
+    rp.resetEncoder = 0;
+    rp.forceIDR = 0;
+    NVENCSTATUS st = s->fn.nvEncReconfigureEncoder(s->encoder, &rp);
+    if (st != NV_ENC_SUCCESS) {
+        s->cfg.rcParams = previous;
+        return static_cast<int>(st);
+    }
+    return 0;
 }
 
 __declspec(dllexport) int fl_nvenc_encode(

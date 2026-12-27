@@ -1,0 +1,35 @@
+# Compile Twinlane et lance les tests sans matériel (réassemblage vidéo, renvois, pertes audio) à chaque modification.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.1"
+
+      - name: Compiler et tester les bibliothèques natives
+        shell: pwsh
+        run: ./build.ps1 -NoInstaller
+
+      - name: Tests réseau
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/Twinlane.exe -ArgumentList '--nettest', 'nettest' -PassThru -Wait
+          Get-Content nettest/nettest.txt
+          exit $p.ExitCode

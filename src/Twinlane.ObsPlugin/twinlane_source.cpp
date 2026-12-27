@@ -5,12 +5,16 @@
 
 #include "obs_api.hpp"
 #include "fl_protocol.hpp"
+#include "frame_assembler.hpp"
 #include "mf_d3d11_decoder.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <exception>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -153,7 +157,13 @@ class DiscoveryService {
 public:
     void start() {
         if (running_.exchange(true)) return;
-        thread_ = std::thread([this] { run(); });
+        thread_ = std::thread([this] {
+            // Port occupé ou erreur réseau : on réessaie au lieu d'abandonner la découverte.
+            while (running_.load()) {
+                try { run(); } catch (...) {}
+                for (int i = 0; i < 20 && running_.load(); ++i) Sleep(100);
+            }
+        });
     }
 
     void stop() {
@@ -241,7 +251,11 @@ private:
             sockaddr_in from{};
             int fromLen = sizeof(from);
             int n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr *>(&from), &fromLen);
-            if (n <= 0) continue;
+            if (n <= 0) {
+                const int err = n < 0 ? WSAGetLastError() : 0;
+                if (n == 0 || err == WSAETIMEDOUT || err == WSAEMSGSIZE || err == WSAECONNRESET) continue;
+                break;
+            }
             buf[n] = '\0';
 
             // Format : FENIXLINK1|id|role|machine|wantsReturn|wantsMic[|streamActive|sourceName|directPort|...] (magic conservé pour compatibilité)
@@ -302,7 +316,7 @@ struct TwinlaneSource {
     bool streamLive = false;
     uint32_t width = 0;
     uint32_t height = 0;
-    uint32_t gpuHandles[2] = {0, 0};
+    uint32_t gpuHandles[kSharedSlots] = {};
     uint32_t activeSlot = 0;
     uint64_t generation = 0;
 
@@ -326,10 +340,16 @@ struct TwinlaneSource {
     uint64_t framesDropped = 0;
 
     // Ressources graphiques OBS (uniquement sur le thread graphique OBS)
-    gs_texture_t *obsTex[2] = {nullptr, nullptr};
+    gs_texture_t *obsTex[kSharedSlots] = {};
     gs_texture_t *offlineTex = nullptr;
-    uint32_t openedHandles[2] = {0, 0};
+    uint32_t openedHandles[kSharedSlots] = {};
     uint64_t openedGeneration = 0;
+    uint64_t failedGeneration = 0; // génération pour laquelle l'échec d'ouverture a déjà été journalisé
+    std::atomic<bool> openFailed{false};
+
+    // Carte graphique d'OBS, lue une fois à la création de la source.
+    LUID obsAdapter{};
+    bool hasObsAdapter = false;
 
     // Thread réseau + décodage
     std::atomic<bool> running{false};
@@ -338,7 +358,7 @@ struct TwinlaneSource {
 
     void start() {
         if (running.exchange(true)) return;
-        rxThread = std::thread([this] { receiveLoop(); });
+        rxThread = std::thread([this] { receiveThread(); });
     }
 
     void stop() {
@@ -349,7 +369,7 @@ struct TwinlaneSource {
     }
 
     void destroyObsTextures() {
-        for (int i = 0; i < 2; ++i) {
+        for (uint32_t i = 0; i < kSharedSlots; ++i) {
             if (obsTex[i]) {
                 g_obs.gs_texture_destroy(obsTex[i]);
                 obsTex[i] = nullptr;
@@ -367,6 +387,27 @@ struct TwinlaneSource {
         }
     }
 
+    /// À appeler dans le contexte graphique d'OBS.
+    void readObsAdapter() {
+        constexpr int kDeviceD3D11 = 2; // GS_DEVICE_DIRECT3D_11
+        if (!g_obs.gs_get_device_type || !g_obs.gs_get_device_obj || g_obs.gs_get_device_type() != kDeviceD3D11) return;
+        auto *dev = static_cast<IUnknown *>(g_obs.gs_get_device_obj());
+        if (!dev) return;
+        static const GUID iidDxgiDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
+        IDXGIDevice *dxgi = nullptr;
+        if (FAILED(dev->QueryInterface(iidDxgiDevice, reinterpret_cast<void **>(&dxgi))) || !dxgi) return;
+        IDXGIAdapter *adapter = nullptr;
+        if (SUCCEEDED(dxgi->GetAdapter(&adapter)) && adapter) {
+            DXGI_ADAPTER_DESC desc{};
+            if (SUCCEEDED(adapter->GetDesc(&desc))) {
+                obsAdapter = desc.AdapterLuid;
+                hasObsAdapter = true;
+            }
+            adapter->Release();
+        }
+        dxgi->Release();
+    }
+
     std::string formatStatus() {
         std::lock_guard<std::mutex> lk(statMutex);
         if (!connected || statWidth == 0) {
@@ -379,6 +420,8 @@ struct TwinlaneSource {
             }
             return "En attente d'un PC Twinlane Direct sur le réseau local...";
         }
+        if (openFailed.load())
+            return "Vidéo reçue, mais OBS ne peut pas l'afficher : OBS et le décodeur utilisent deux cartes graphiques différentes. Redémarre OBS.";
         char buf[256];
         double totalMs = encodeMs + netMs + decodeMs;
         std::snprintf(buf, sizeof(buf),
@@ -437,6 +480,40 @@ private:
         return inet_pton(AF_INET, ip.c_str(), &outAddr.sin_addr) == 1;
     }
 
+    static int64_t steadyUs(std::chrono::steady_clock::time_point t) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
+    }
+
+    static void sendNack(SOCKET s, const sockaddr_in &dst, const FrameAssembler::Nack &nack) {
+        uint8_t pkt[sizeof(FlPacketHeader) + FrameAssembler::kMaxNackEntries * 2];
+        FlPacketHeader hdr{};
+        hdr.magic = kFlMagic;
+        hdr.type = static_cast<uint8_t>(FlPacketType::Nack);
+        hdr.frameId = nack.frameId;
+        hdr.chunkIdx = static_cast<uint16_t>(nack.chunks.size());
+        std::memcpy(pkt, &hdr, sizeof(hdr));
+        const size_t body = nack.chunks.size() * 2;
+        if (body) std::memcpy(pkt + sizeof(hdr), nack.chunks.data(), body);
+        sendto(s, reinterpret_cast<const char *>(pkt), static_cast<int>(sizeof(hdr) + body), 0,
+               reinterpret_cast<const sockaddr *>(&dst), sizeof(dst));
+    }
+
+    /// Une exception dans ce thread fermerait OBS : on la journalise et on relance la réception.
+    void receiveThread() {
+        while (running.load()) {
+            try {
+                receiveLoop();
+            } catch (const std::exception &ex) {
+                g_obs.blog(OBS_LOG_ERROR, "[twinlane-obs] Erreur de réception, reprise : %s", ex.what());
+            } catch (...) {
+                g_obs.blog(OBS_LOG_ERROR, "[twinlane-obs] Erreur de réception inconnue, reprise.");
+            }
+            SOCKET s = sock.exchange(INVALID_SOCKET);
+            if (s != INVALID_SOCKET) closesocket(s);
+            for (int i = 0; i < 10 && running.load(); ++i) Sleep(100);
+        }
+    }
+
     static void sendControl(SOCKET s, const sockaddr_in &dst, FlPacketType type, uint32_t id = 0, int64_t tsUs = 0) {
         FlPacketHeader hdr{};
         hdr.magic = kFlMagic;
@@ -448,13 +525,14 @@ private:
     }
 
     void receiveLoop() {
-        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        struct ComScope {
+            HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            ~ComScope() { if (SUCCEEDED(hr)) CoUninitialize(); }
+        } com;
 
         SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (s == INVALID_SOCKET) {
-            CoUninitialize();
-            return;
-        }
+        if (s == INVALID_SOCKET) return;
+        sock.store(s);
         int rcvBuf = 4 * 1024 * 1024;
         setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char *>(&rcvBuf), sizeof(rcvBuf));
         DWORD tv = 100;
@@ -469,23 +547,23 @@ private:
         local.sin_family = AF_INET;
         local.sin_addr.s_addr = htonl(INADDR_ANY);
         local.sin_port = 0;
-        bind(s, reinterpret_cast<sockaddr *>(&local), sizeof(local));
-        sock.store(s);
+        if (bind(s, reinterpret_cast<sockaddr *>(&local), sizeof(local)) != 0) return;
 
         MfD3D11Decoder decoder;
+        if (hasObsAdapter) decoder.setAdapterLuid(obsAdapter);
         decoder.initDevice();
 
         std::vector<uint8_t> pktBuf(2048);
-        std::vector<uint8_t> frameBuf;
-        std::vector<uint8_t> chunkMap;
-        uint32_t curFrameId = 0;
-        uint16_t curChunkCount = 0;
-        uint16_t curReceived = 0;
-        size_t curMaxSize = 0;
-        uint8_t curFlags = 0;
-        FlVideoCodec curCodec = FlVideoCodec::H264;
-        int64_t curTsUs = 0;
-        bool needKeyFrame = true;
+        FrameAssembler assembler;
+        FrameAssembler::Frame frame;
+        std::vector<FrameAssembler::Nack> nacks;
+        uint64_t lostSeen = 0, recoveredSeen = 0;
+        int decodeFailures = 0; // échecs consécutifs
+        int emptyDecodes = 0;   // images avalées sans rien produire
+
+        // Une seule source à la fois : un autre PC ne peut ni injecter d'image ni couper le flux.
+        sockaddr_in srcAddr{};
+        bool hasSrc = false;
 
         sockaddr_in targetAddr{};
         bool hasTarget = false;
@@ -501,6 +579,9 @@ private:
         uint64_t fpsFrames = 0;
         uint32_t pingSeq = 0;
         uint64_t nextAudioTsNs = 0;
+        uint32_t lastAudioSeq = 0;
+        bool hasAudioSeq = false;
+        auto lastVideoRx = std::chrono::steady_clock::time_point{};
 
         // Compteurs de télémétrie profonde (fenêtre de 10 s dans le journal OBS)
         bool wasLive = false;
@@ -509,6 +590,7 @@ private:
         uint64_t telPackets = 0;
         uint64_t telDrops = 0;
         uint64_t telIdrReqs = 0;
+        uint64_t telRecovered = 0;
         uint64_t telAudioResyncs = 0;
         uint64_t telReconnects = 0;
         double telDecodeSumMs = 0.0;
@@ -529,17 +611,130 @@ private:
                 decodeFailed = false;
                 fps = 0.0;
             }
-            if (wasLive || changedLive || curFrameId != 0) {
+            if (wasLive || changedLive) {
                 g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Flux hors ligne (%s) — réinitialisation du décodeur pour reprise instantanée.", reason);
             }
             wasLive = false;
-            curFrameId = 0;
-            curChunkCount = 0;
-            curReceived = 0;
-            curMaxSize = 0;
-            needKeyFrame = true;
+            assembler.reset();
+            decodeFailures = emptyDecodes = 0;
+            hasSrc = false;
             nextAudioTsNs = 0;
+            hasAudioSeq = false;
             decoder.reset();
+        };
+
+        auto requestIdr = [&](std::chrono::steady_clock::time_point t) {
+            if (!hasTarget || std::chrono::duration_cast<std::chrono::milliseconds>(t - lastIdrReq).count() <= 150) return;
+            lastIdrReq = t;
+            telIdrReqs++;
+            sendControl(s, targetAddr, FlPacketType::IdrRequest);
+        };
+
+        auto decodeAndPublish = [&](MfD3D11Decoder &dec, const FrameAssembler::Frame &fr) -> bool {
+            DecodedGpuFrame gf{};
+            if (!dec.decodeFrame(fr.data.data(), fr.size, fr.codec, fr.timestampUs, gf)) {
+                // Un décodeur peut avaler quelques images avant de produire la première : ce n'est pas une panne.
+                if (dec.needsMoreInput() && ++emptyDecodes < 8) return true;
+                emptyDecodes = 0;
+                decodeFailures++;
+                assembler.requireKeyFrame();
+                {
+                    std::lock_guard<std::mutex> lk(statMutex);
+                    decodeFailed = true;
+                    lastCodec = fr.codec;
+                }
+                const auto t = std::chrono::steady_clock::now();
+                const bool lost = dec.deviceLost();
+                if (std::chrono::duration_cast<std::chrono::seconds>(t - lastDecErrLog).count() >= 5) {
+                    lastDecErrLog = t;
+                    g_obs.blog(OBS_LOG_WARNING, "[twinlane-obs] Échec décodage image (%s, %zu octets, key=%d, pilote réinitialisé=%d)",
+                               fr.codec == FlVideoCodec::Av1 ? "AV1" : (fr.codec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
+                               fr.size, fr.isKey() ? 1 : 0, lost ? 1 : 0);
+                }
+                // Pilote graphique réinitialisé ou décodeur bloqué : on repart de zéro.
+                if (lost || decodeFailures == 3 || decodeFailures % 20 == 0) dec.reset();
+                requestIdr(t);
+                return false;
+            }
+            decodeFailures = emptyDecodes = 0;
+            if (!wasLive) {
+                wasLive = true;
+                telReconnects++;
+                g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Flux en direct reçu de %s (%ux%u, %s, %s).",
+                           targetLabel.c_str(), gf.width, gf.height,
+                           fr.codec == FlVideoCodec::Av1 ? "AV1" : (fr.codec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
+                           gf.zeroCopy ? "D3D11VA Zero-Copy" : (gf.hardwareAccelerated ? "D3D11VA" : "CPU"));
+            }
+            {
+                std::lock_guard<std::mutex> lk(frameMutex);
+                uint32_t slot = gf.slotIndex % kSharedSlots;
+                gpuHandles[slot] = gf.sharedHandle;
+                activeSlot = slot;
+                width = gf.width;
+                height = gf.height;
+                generation = gf.generation;
+                hasFrame = true;
+                streamLive = true;
+            }
+
+            double dms = gf.decodeUs / 1000.0;
+            telFrames++;
+            telDecodeSumMs += dms;
+            if (dms > telDecodeMaxMs) telDecodeMaxMs = dms;
+
+            fpsFrames++;
+            auto tNow = std::chrono::steady_clock::now();
+            double dt = std::chrono::duration<double>(tNow - fpsWindowStart).count();
+            std::lock_guard<std::mutex> lk(statMutex);
+            connected = true;
+            decodeFailed = false;
+            statWidth = gf.width;
+            statHeight = gf.height;
+            connectedLabel = targetLabel;
+            lastCodec = fr.codec;
+            hwAccel = gf.hardwareAccelerated;
+            zeroCopy = gf.zeroCopy;
+            framesDecoded++;
+            decodeMs = decodeMs == 0.0 ? dms : (decodeMs * 0.8 + dms * 0.2);
+            if (dt >= 0.5) {
+                fps = fpsFrames / dt;
+                fpsFrames = 0;
+                fpsWindowStart = tNow;
+            }
+            return true;
+        };
+
+        // Livre au décodeur toutes les images prêtes, puis redemande ce qui manque.
+        auto processVideo = [&](std::chrono::steady_clock::time_point t) {
+            if (assembler.consumeSessionChange()) {
+                g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Nouvelle session détectée : reprise immédiate.");
+                nextAudioTsNs = 0;
+                hasAudioSeq = false;
+                decodeFailures = emptyDecodes = 0;
+                decoder.reset();
+                telReconnects++;
+            }
+            while (assembler.pop(frame, steadyUs(std::chrono::steady_clock::now()))) {
+                if (!decodeAndPublish(decoder, frame)) break;
+            }
+            if (assembler.framesLost() != lostSeen) {
+                const uint64_t n = assembler.framesLost() - lostSeen;
+                lostSeen = assembler.framesLost();
+                telDrops += n;
+                std::lock_guard<std::mutex> lk(statMutex);
+                framesDropped += n;
+            }
+            telRecovered += assembler.chunksRecovered() - recoveredSeen;
+            recoveredSeen = assembler.chunksRecovered();
+
+            nacks.clear();
+            assembler.collectNacks(steadyUs(t), nacks);
+            for (const auto &nk : nacks) sendNack(s, targetAddr, nk);
+
+            // Tant que des paquets vidéo arrivent sans image clé, on insiste (la demande aussi peut se perdre).
+            if (assembler.needKeyFrame() && lastVideoRx.time_since_epoch().count() != 0 &&
+                std::chrono::duration_cast<std::chrono::milliseconds>(t - lastVideoRx).count() < 1000)
+                requestIdr(t);
         };
 
         while (running.load()) {
@@ -566,7 +761,6 @@ private:
                     hasTarget = true;
                     sendControl(s, targetAddr, FlPacketType::Subscribe);
                     if (changed) {
-                        needKeyFrame = true;
                         char ipStr[INET_ADDRSTRLEN]{};
                         inet_ntop(AF_INET, &targetAddr.sin_addr, ipStr, sizeof(ipStr));
                         int tport = ntohs(targetAddr.sin_port);
@@ -616,30 +810,60 @@ private:
                     double decAvg = telFrames > 0 ? (telDecodeSumMs / telFrames) : 0.0;
                     double rxMbps = (telBytes * 8.0) / (sec * 1e6);
                     g_obs.blog(OBS_LOG_INFO,
-                               "[twinlane-obs] Télémétrie %.0fs : %ux%u %.1f fps (%s %s) | déc moy %.2f ms (max %.2f ms) | enc %.2f ms | LAN %.2f ms | %.1f Mb/s (%.0f pkt/s) | pertes %llu | idr %llu | resyncAudio %llu | reconnexions %llu",
+                               "[twinlane-obs] Télémétrie %.0fs : %ux%u %.1f fps (%s %s) | déc moy %.2f ms (max %.2f ms) | enc %.2f ms | LAN %.2f ms | %.1f Mb/s (%.0f pkt/s) | pertes %llu | paquets récupérés %llu | idr %llu | resyncAudio %llu | reconnexions %llu",
                                sec, sw, sh, telFrames / sec,
                                c == FlVideoCodec::Av1 ? "AV1" : (c == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
                                zc ? "Zero-Copy" : (hw ? "D3D11VA" : "CPU"),
                                decAvg, telDecodeMaxMs, enc, lan, rxMbps, telPackets / sec,
                                static_cast<unsigned long long>(telDrops),
+                               static_cast<unsigned long long>(telRecovered),
                                static_cast<unsigned long long>(telIdrReqs),
                                static_cast<unsigned long long>(telAudioResyncs),
                                static_cast<unsigned long long>(telReconnects));
                 }
                 telWindowStart = now;
-                telFrames = telBytes = telPackets = telDrops = telIdrReqs = telAudioResyncs = telReconnects = 0;
+                telFrames = telBytes = telPackets = telDrops = telRecovered = telIdrReqs = telAudioResyncs = telReconnects = 0;
                 telDecodeSumMs = telDecodeMaxMs = 0.0;
+            }
+
+            // Image incomplète en attente : réveil rapide pour redemander les paquets perdus sans attendre l'image suivante.
+            if (assembler.hasPending()) {
+                fd_set rd;
+                FD_ZERO(&rd);
+                FD_SET(s, &rd);
+                timeval wait{0, 2000};
+                if (select(0, &rd, nullptr, nullptr, &wait) == 0) {
+                    processVideo(std::chrono::steady_clock::now());
+                    continue;
+                }
             }
 
             sockaddr_in from{};
             int fromLen = sizeof(from);
             int n = recvfrom(s, reinterpret_cast<char *>(pktBuf.data()), static_cast<int>(pktBuf.size()), 0,
                              reinterpret_cast<sockaddr *>(&from), &fromLen);
+            if (n < 0) {
+                const int err = WSAGetLastError();
+                if (err == WSAETIMEDOUT || err == WSAEMSGSIZE || err == WSAECONNRESET) continue;
+                if (!running.load()) break;
+                g_obs.blog(OBS_LOG_WARNING, "[twinlane-obs] Socket perdu (WSA %d), réouverture.", err);
+                markOffline("socket perdu");
+                break;
+            }
             if (n < static_cast<int>(sizeof(FlPacketHeader))) continue;
 
             FlPacketHeader hdr{};
             std::memcpy(&hdr, pktBuf.data(), sizeof(hdr));
-            if (hdr.magic != kFlMagic) continue;
+            if (hdr.magic != kFlMagic || !hasTarget || from.sin_port != targetAddr.sin_port) continue;
+
+            // Le PC de jeu peut répondre depuis une autre de ses cartes réseau : on suit la première adresse qui émet.
+            const auto rxNow = std::chrono::steady_clock::now();
+            const bool sameSrc = hasSrc && from.sin_addr.s_addr == srcAddr.sin_addr.s_addr;
+            if (!sameSrc) {
+                if (hasSrc && std::chrono::duration_cast<std::chrono::milliseconds>(rxNow - lastRx).count() < 1000) continue;
+                srcAddr = from;
+                hasSrc = true;
+            }
 
             telPackets++;
             telBytes += static_cast<uint64_t>(n);
@@ -680,6 +904,14 @@ private:
                 if (wantAudio && source && hdr.chunkIdx > 0 && payloadLen >= static_cast<size_t>(hdr.chunkIdx) * 4) {
                     uint64_t nowNs = g_obs.os_gettime_ns();
                     uint64_t blockNs = static_cast<uint64_t>(hdr.chunkIdx) * 1000000000ULL / 48000ULL;
+                    // Paquets audio perdus : on garde leur place dans le temps ; paquets en double ou en retard : ignorés.
+                    if (hasAudioSeq) {
+                        const int32_t gap = static_cast<int32_t>(hdr.frameId - lastAudioSeq);
+                        if (gap <= 0 && gap > -50) continue;
+                        if (gap > 1 && gap <= 8 && nextAudioTsNs != 0) nextAudioTsNs += blockNs * static_cast<uint64_t>(gap - 1);
+                    }
+                    lastAudioSeq = hdr.frameId;
+                    hasAudioSeq = true;
                     // Horloge audio monotone lissée : évite les micro-craquements dus à la gigue UDP,
                     // tout en se recalant si l'écart dépasse 40 ms.
                     if (nextAudioTsNs == 0) {
@@ -702,154 +934,16 @@ private:
                 continue;
             }
 
-            if (ptype != FlPacketType::VideoChunk || hdr.chunkCount == 0 || hdr.chunkIdx >= hdr.chunkCount)
-                continue;
-
-            // Nouveau numéro d'image : réinitialise le tampon de réassemblage
-            if (hdr.frameId != curFrameId) {
-                int32_t delta = static_cast<int32_t>(hdr.frameId - curFrameId);
-                if (curFrameId != 0 && delta < 0) {
-                    // Si le PC de jeu a coupé et relancé rapidement (< 1,5 s), son compteur repart à 1 avec une IDR.
-                    bool looksLikeNewSession = ((hdr.flags & kFlFlagKeyFrame) != 0) && (hdr.frameId <= 16 || delta < -30);
-                    if (looksLikeNewSession) {
-                        g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Nouvelle session détectée (frameId %u -> %u) : reprise immédiate.",
-                                   curFrameId, hdr.frameId);
-                        curFrameId = 0;
-                        curChunkCount = 0;
-                        curReceived = 0;
-                        needKeyFrame = true;
-                        nextAudioTsNs = 0;
-                        decoder.reset();
-                        telReconnects++;
-                    } else {
-                        // Paquet tardif d'une ancienne image : ignoré.
-                        continue;
-                    }
-                }
-
-                if (curChunkCount > 0 && curReceived < curChunkCount) {
-                    // Trame précédente incomplète (paquet perdu) : demande une IDR immédiatement
-                    {
-                        std::lock_guard<std::mutex> lk(statMutex);
-                        framesDropped++;
-                    }
-                    telDrops++;
-                    needKeyFrame = true;
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
-                        lastIdrReq = lastRx;
-                        telIdrReqs++;
-                        sendControl(s, targetAddr, FlPacketType::IdrRequest);
-                    }
-                }
-
-                curFrameId = hdr.frameId;
-                curChunkCount = hdr.chunkCount;
-                curReceived = 0;
-                curMaxSize = 0;
-                curFlags = hdr.flags;
-                curCodec = static_cast<FlVideoCodec>(hdr.codec);
-                curTsUs = hdr.timestampUs;
-
-                size_t needed = static_cast<size_t>(curChunkCount) * kFlMaxChunkPayload;
-                if (frameBuf.size() < needed) frameBuf.resize(needed);
-                chunkMap.assign(curChunkCount, 0);
-            }
-
-            if (chunkMap[hdr.chunkIdx] == 0) {
-                chunkMap[hdr.chunkIdx] = 1;
-                size_t off = static_cast<size_t>(hdr.chunkIdx) * kFlMaxChunkPayload;
-                if (off + payloadLen > frameBuf.size()) frameBuf.resize(off + payloadLen);
-                std::memcpy(frameBuf.data() + off, payload, payloadLen);
-                if (off + payloadLen > curMaxSize) curMaxSize = off + payloadLen;
-                curReceived++;
-            }
-
-            if (curReceived == curChunkCount) {
-                curChunkCount = 0; // Trame consommée
-                bool isKey = (curFlags & kFlFlagKeyFrame) != 0;
-                if (needKeyFrame && !isKey) {
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 150) {
-                        lastIdrReq = lastRx;
-                        telIdrReqs++;
-                        sendControl(s, targetAddr, FlPacketType::IdrRequest);
-                    }
-                    continue;
-                }
-
-                DecodedGpuFrame gf{};
-                if (decoder.decodeFrame(frameBuf.data(), curMaxSize, curCodec, curTsUs, gf)) {
-                    needKeyFrame = false;
-                    if (!wasLive) {
-                        wasLive = true;
-                        telReconnects++;
-                        g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Flux en direct reçu de %s (%ux%u, %s, %s).",
-                                   targetLabel.c_str(), gf.width, gf.height,
-                                   curCodec == FlVideoCodec::Av1 ? "AV1" : (curCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
-                                   gf.zeroCopy ? "D3D11VA Zero-Copy" : (gf.hardwareAccelerated ? "D3D11VA" : "CPU"));
-                    }
-                    {
-                        std::lock_guard<std::mutex> lk(frameMutex);
-                        uint32_t slot = gf.slotIndex & 1u;
-                        gpuHandles[slot] = gf.sharedHandle;
-                        activeSlot = slot;
-                        width = gf.width;
-                        height = gf.height;
-                        generation = gf.generation;
-                        hasFrame = true;
-                        streamLive = true;
-                    }
-
-                    double dms = gf.decodeUs / 1000.0;
-                    telFrames++;
-                    telDecodeSumMs += dms;
-                    if (dms > telDecodeMaxMs) telDecodeMaxMs = dms;
-
-                    fpsFrames++;
-                    auto tNow = std::chrono::steady_clock::now();
-                    double dt = std::chrono::duration<double>(tNow - fpsWindowStart).count();
-                    std::lock_guard<std::mutex> lk(statMutex);
-                    connected = true;
-                    decodeFailed = false;
-                    statWidth = gf.width;
-                    statHeight = gf.height;
-                    connectedLabel = targetLabel;
-                    lastCodec = curCodec;
-                    hwAccel = gf.hardwareAccelerated;
-                    zeroCopy = gf.zeroCopy;
-                    framesDecoded++;
-                    decodeMs = decodeMs == 0.0 ? dms : (decodeMs * 0.8 + dms * 0.2);
-                    if (dt >= 0.5) {
-                        fps = fpsFrames / dt;
-                        fpsFrames = 0;
-                        fpsWindowStart = tNow;
-                    }
-                } else {
-                    needKeyFrame = true;
-                    {
-                        std::lock_guard<std::mutex> lk(statMutex);
-                        decodeFailed = true;
-                        lastCodec = curCodec;
-                    }
-                    if (std::chrono::duration_cast<std::chrono::seconds>(lastRx - lastDecErrLog).count() >= 5) {
-                        lastDecErrLog = lastRx;
-                        g_obs.blog(OBS_LOG_WARNING, "[twinlane-obs] Échec décodage image (%s, %zu octets, key=%d)",
-                                   curCodec == FlVideoCodec::Av1 ? "AV1" : (curCodec == FlVideoCodec::Hevc ? "HEVC" : "H.264"),
-                                   curMaxSize, isKey ? 1 : 0);
-                    }
-                    if (hasTarget && std::chrono::duration_cast<std::chrono::milliseconds>(lastRx - lastIdrReq).count() > 200) {
-                        lastIdrReq = lastRx;
-                        telIdrReqs++;
-                        sendControl(s, targetAddr, FlPacketType::IdrRequest);
-                    }
-                }
-            }
+            if (ptype != FlPacketType::VideoChunk) continue;
+            lastVideoRx = lastRx;
+            assembler.push(hdr, payload, payloadLen, steadyUs(lastRx));
+            processVideo(lastRx);
         }
 
         if (hasTarget) sendControl(s, targetAddr, FlPacketType::Unsubscribe);
         decoder.reset();
         SOCKET cur = sock.exchange(INVALID_SOCKET);
         if (cur != INVALID_SOCKET) closesocket(cur);
-        CoUninitialize();
     }
 };
 
@@ -888,6 +982,9 @@ void *fl_create(obs_data_t *settings, obs_source_t *source) {
     auto *src = new TwinlaneSource();
     src->source = source;
     fl_update(src, settings);
+    g_obs.obs_enter_graphics();
+    src->readObsAdapter();
+    g_obs.obs_leave_graphics();
     src->start();
     return src;
 }
@@ -926,7 +1023,7 @@ void fl_video_render(void *data, gs_effect_t *effect) {
         std::lock_guard<std::mutex> lk(src->frameMutex);
         hasF = src->hasFrame;
         live = src->streamLive;
-        slot = src->activeSlot & 1u;
+        slot = src->activeSlot % kSharedSlots;
         handle = src->gpuHandles[slot];
         w = src->width > 0 ? src->width : kOfflineTexWidth;
         h = src->height > 0 ? src->height : kOfflineTexHeight;
@@ -964,6 +1061,11 @@ void fl_video_render(void *data, gs_effect_t *effect) {
         }
         src->obsTex[slot] = g_obs.gs_texture_open_shared(handle);
         src->openedHandles[slot] = src->obsTex[slot] ? handle : 0;
+        src->openFailed.store(src->obsTex[slot] == nullptr);
+        if (!src->obsTex[slot] && src->failedGeneration != gen) {
+            src->failedGeneration = gen;
+            g_obs.blog(OBS_LOG_WARNING, "[twinlane-obs] Impossible d'ouvrir la texture vidéo partagée (cartes graphiques différentes ?).");
+        }
     }
 
     gs_texture_t *tex = src->obsTex[slot];

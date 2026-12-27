@@ -59,6 +59,18 @@ public static class AudioDevices
         catch { return null; }
     }
 
+    internal static string? FindVbCableId()
+    {
+        using var d = FindVbCable();
+        return d?.ID;
+    }
+
+    internal static string? ResolveExactId(string? id)
+    {
+        using var d = ResolveExact(id, capture: false);
+        return d?.ID;
+    }
+
     /// <summary>L'entrée du 2e câble virtuel VB-Audio Hi-Fi Cable (« Hi-Fi Cable Input »), ou null s'il n'est pas installé.</summary>
     internal static MMDevice? FindHiFiCable()
     {
@@ -82,8 +94,27 @@ public static class AudioDevices
     {
         if (string.IsNullOrEmpty(id)) return null;
         using var en = new MMDeviceEnumerator();
-        try { return en.GetDevice(id); }
-        catch { return null; }
+        return ActiveDevice(en, id);
+    }
+
+    /// <summary>Windows rend aussi les périphériques débranchés : on ne garde que ceux qui sont vraiment utilisables.</summary>
+    private static MMDevice? ActiveDevice(MMDeviceEnumerator en, string id)
+    {
+        try
+        {
+            var d = en.GetDevice(id);
+            if (d.State == DeviceState.Active) return d;
+            d.Dispose();
+        }
+        catch { /* identifiant inconnu */ }
+        return null;
+    }
+
+    /// <summary>Identifiant du périphérique que <see cref="Resolve"/> choisirait maintenant, ou null.</summary>
+    internal static string? ResolveId(string? id, bool capture)
+    {
+        using var d = Resolve(id, capture);
+        return d?.ID;
     }
 
     internal static MMDevice? Resolve(string? id, bool capture)
@@ -91,10 +122,8 @@ public static class AudioDevices
         using var en = new MMDeviceEnumerator();
         try
         {
-            if (!string.IsNullOrEmpty(id))
-            {
-                try { return en.GetDevice(id); } catch { /* débranché : on retombe sur le défaut */ }
-            }
+            // Débranché : on retombe sur le périphérique par défaut.
+            if (!string.IsNullOrEmpty(id) && ActiveDevice(en, id) is { } chosen) return chosen;
             var flow = capture ? DataFlow.Capture : DataFlow.Render;
             return en.HasDefaultAudioEndpoint(flow, Role.Multimedia)
                 ? en.GetDefaultAudioEndpoint(flow, Role.Multimedia)
@@ -117,7 +146,10 @@ internal sealed unsafe class AudioMixer : IDisposable
     private readonly NdiSender? _sender;
     private readonly NdiSender? _micSender;
     private readonly DirectVideoSender? _directSender;
-    private readonly object _gate = new();
+    private readonly object _gate = new();       // tenu très brièvement : partagé avec le thread audio
+    private readonly object _configGate = new(); // tenu pendant l'ouverture d'un périphérique (peut durer des secondes)
+    private volatile bool _disposed;
+    private int _recovering;
     private AudioCaptureSource? _system;
     private AppAudioCapture? _appSystem;
     private AudioCaptureSource? _mic;
@@ -148,8 +180,9 @@ internal sealed unsafe class AudioMixer : IDisposable
 
     public void Configure(bool systemOn, string? systemId, float systemVol, bool micOn, string? micId, float micVol, string? capturedApps = null)
     {
-        lock (_gate)
+        lock (_configGate)
         {
+            if (_disposed) return;
             _wantSystem = systemOn;
             _wantSystemId = systemId;
             _wantSystemVol = systemVol;
@@ -158,8 +191,8 @@ internal sealed unsafe class AudioMixer : IDisposable
             _wantMicVol = micVol;
             _wantCapturedApps = string.IsNullOrWhiteSpace(capturedApps) ? null : capturedApps.Trim();
 
-            ApplySystemLocked(logFailureOnce: false);
-            ApplyMicLocked(logFailureOnce: false);
+            ApplySystem(logFailureOnce: false);
+            ApplyMic(logFailureOnce: false);
 
             string sysDesc = _appSystem?.DeviceName ?? _system?.DeviceName ?? (systemOn ? "indisponible (" + SystemError + ")" : "coupé");
             string micDesc = _mic?.DeviceName ?? (micOn ? "indisponible (" + MicError + ")" : "coupé");
@@ -176,12 +209,20 @@ internal sealed unsafe class AudioMixer : IDisposable
         var m = _mic; if (m != null) m.Volume = micVol;
     }
 
-    private void ApplySystemLocked(bool logFailureOnce)
+    /// <summary>Remplace une source sans jamais faire attendre le thread audio pendant une ouverture ou une fermeture.</summary>
+    private void Swap<T>(ref T? field, T? value) where T : class, IDisposable
+    {
+        T? old;
+        lock (_gate) { old = field; field = value; }
+        if (!ReferenceEquals(old, value)) old?.Dispose();
+    }
+
+    private void ApplySystem(bool logFailureOnce)
     {
         if (!_wantSystem)
         {
-            _appSystem?.Dispose(); _appSystem = null; _appsKey = null;
-            _system?.Dispose(); _system = null; _systemKey = null;
+            Swap(ref _appSystem, null); _appsKey = null;
+            Swap(ref _system, null); _systemKey = null;
             SystemError = null;
             return;
         }
@@ -189,97 +230,110 @@ internal sealed unsafe class AudioMixer : IDisposable
         // Mode filtré par applications (ex. cs2.exe, spotify.exe) via process-tree loopback.
         if (!string.IsNullOrEmpty(_wantCapturedApps) && AppAudioCapture.ParseNames(_wantCapturedApps).Count > 0)
         {
-            _system?.Dispose(); _system = null; _systemKey = null;
+            Swap(ref _system, null); _systemKey = null;
+            SystemError = null;
             if (_appSystem != null && string.Equals(_appsKey, _wantCapturedApps, StringComparison.OrdinalIgnoreCase))
             {
                 _appSystem.Volume = _wantSystemVol;
-                SystemError = null;
                 return;
             }
-            _appSystem?.Dispose();
-            _appSystem = new AppAudioCapture(_wantCapturedApps) { Volume = _wantSystemVol };
+            Swap(ref _appSystem, null);
+            Swap(ref _appSystem, new AppAudioCapture(_wantCapturedApps) { Volume = _wantSystemVol });
             _appsKey = _wantCapturedApps;
-            SystemError = null;
             return;
         }
 
-        _appSystem?.Dispose(); _appSystem = null; _appsKey = null;
-        _system = Reconfigure(_system, ref _systemKey, true, _wantSystemId, loopback: true, out var se);
+        Swap(ref _appSystem, null); _appsKey = null;
+        Reconfigure(ref _system, ref _systemKey, _wantSystemId, loopback: true, _wantSystemVol, out var se);
         SystemError = se;
-        if (_system != null) _system.Volume = _wantSystemVol;
-        else if (se != null && logFailureOnce)
+        if (_system == null && se != null && logFailureOnce)
             Log.WarnThrottled("audio-sys-retry", $"Son du PC indisponible (silence envoyé, nouvelle tentative toutes les 2 s) : {se}", TimeSpan.FromMinutes(2));
     }
 
-    private void ApplyMicLocked(bool logFailureOnce)
+    private void ApplyMic(bool logFailureOnce)
     {
         if (!_wantMic)
         {
-            _mic?.Dispose(); _mic = null; _micKey = null;
+            Swap(ref _mic, null); _micKey = null;
             MicError = null;
             return;
         }
-        bool hadMic = _mic != null && _mic.Error == null;
-        _mic = Reconfigure(_mic, ref _micKey, true, _wantMicId, loopback: false, out var me);
+        var before = _mic;
+        Reconfigure(ref _mic, ref _micKey, _wantMicId, loopback: false, _wantMicVol, out var me);
         MicError = me;
+        if (!logFailureOnce) return;
         if (_mic != null)
         {
-            _mic.Volume = _wantMicVol;
-            if (!hadMic && logFailureOnce) Log.Info($"Micro reconnecté : {_mic.DeviceName}");
+            if (!ReferenceEquals(before, _mic)) Log.Info($"Micro reconnecté : {_mic.DeviceName}");
         }
-        else if (me != null && logFailureOnce)
+        else if (me != null)
         {
             Log.WarnThrottled("audio-mic-retry", $"Micro indisponible (silence envoyé, nouvelle tentative toutes les 2 s) : {me}", TimeSpan.FromMinutes(2));
         }
     }
 
+    /// <summary>Source en erreur, absente, ou périphérique qui n'est plus celui que Windows donnerait (casque rebranché, défaut changé).</summary>
+    private static bool IsStale(AudioCaptureSource? src, string? id, bool capture)
+    {
+        if (src == null || src.Error != null) return true;
+        if (src.EndpointId == null) return false;
+        var now = AudioDevices.ResolveId(id, capture);
+        return now != null && now != src.EndpointId;
+    }
+
+    /// <summary>Vérifie les périphériques toutes les 2 s, hors du thread audio et sans jamais se chevaucher.</summary>
     private void TryRecoverDevices()
     {
-        bool needSystem, needMic;
-        lock (_gate)
-        {
-            needSystem = _wantSystem && _appSystem == null && (_system == null || _system.Error != null);
-            needMic = _wantMic && (_mic == null || _mic.Error != null);
-        }
-        if (!needSystem && !needMic) return;
-
-        // Ouvre les périphériques WASAPI hors du chemin chaud audio (sur le pool de threads).
+        if (Interlocked.Exchange(ref _recovering, 1) != 0) return;
         System.Threading.Tasks.Task.Run(() =>
         {
-            if (!_running) return;
-            lock (_gate)
+            try
             {
-                if (!_running) return;
-                if (_wantSystem && _appSystem == null && (_system == null || _system.Error != null))
-                    ApplySystemLocked(logFailureOnce: true);
-                if (_wantMic && (_mic == null || _mic.Error != null))
-                    ApplyMicLocked(logFailureOnce: true);
+                lock (_configGate)
+                {
+                    if (_disposed || !_running) return;
+                    if (_wantSystem && _appSystem == null && IsStale(_system, _wantSystemId, capture: false))
+                    {
+                        _systemKey = null;
+                        ApplySystem(logFailureOnce: true);
+                    }
+                    if (_wantMic && IsStale(_mic, _wantMicId, capture: true))
+                    {
+                        _micKey = null;
+                        ApplyMic(logFailureOnce: true);
+                    }
+                }
             }
+            catch (Exception ex) { Log.WarnThrottled("audio-recover", "Reprise audio : " + ex.Message, TimeSpan.FromMinutes(1)); }
+            finally { Interlocked.Exchange(ref _recovering, 0); }
         });
     }
 
-    private static AudioCaptureSource? Reconfigure(AudioCaptureSource? current, ref string? key, bool on, string? id,
-        bool loopback, out string? error)
+    private void Reconfigure(ref AudioCaptureSource? field, ref string? key, string? id, bool loopback, float volume, out string? error)
     {
         error = null;
-        var wanted = on ? (id ?? "") : null;
-        if (current != null && wanted == key && current.Error == null) return current;
+        var wanted = id ?? "";
+        if (field != null && wanted == key && field.Error == null) { field.Volume = volume; return; }
 
-        current?.Dispose();
+        Swap(ref field, null);
         key = null;
-        if (!on) return null;
+        var opened = Open(id, loopback, out error);
+        if (opened == null) return;
+        opened.Volume = volume;
+        Swap(ref field, opened);
+        key = wanted;
+    }
+
+    private static AudioCaptureSource? Open(string? id, bool loopback, out string? error)
+    {
+        error = null;
 
         // Sortie par défaut : on capture tout le son du PC sauf celui de Twinlane lui-même,
         // pour que le retour du PC de stream (joué par Twinlane) ne reparte pas dans le flux.
         if (loopback && string.IsNullOrEmpty(id)
             && ProcessLoopbackCapture.TryCreate(Environment.ProcessId, exclude: true, out var pl, out _))
         {
-            try
-            {
-                var src = new AudioCaptureSource(pl!, "Son du PC");
-                key = wanted;
-                return src;
-            }
+            try { return new AudioCaptureSource(pl!, "Son du PC"); }
             catch { pl!.Dispose(); /* repli sur la capture classique */ }
         }
 
@@ -289,12 +343,7 @@ internal sealed unsafe class AudioMixer : IDisposable
             error = loopback ? T("Aucune sortie audio trouvée.", "No audio output found.") : T("Aucun micro trouvé.", "No microphone found.");
             return null;
         }
-        try
-        {
-            var src = new AudioCaptureSource(device, loopback);
-            key = wanted;
-            return src;
-        }
+        try { return new AudioCaptureSource(device, loopback); }
         catch (Exception ex)
         {
             device.Dispose();
@@ -326,77 +375,86 @@ internal sealed unsafe class AudioMixer : IDisposable
 
         while (_running)
         {
-            if (sw.ElapsedTicks >= nextRetryTick)
+            try
             {
-                nextRetryTick = sw.ElapsedTicks + RetryIntervalTicks;
-                TryRecoverDevices();
-            }
-
-            long target = (long)(sw.Elapsed.TotalSeconds * AudioCaptureSource.SampleRate);
-            if (target - produced > AudioCaptureSource.SampleRate / 5) produced = target - Block;
-
-            while (produced + Block <= target && _running)
-            {
-                Array.Clear(left);
-                Array.Clear(right);
-                Array.Clear(micLeft);
-                Array.Clear(micRight);
-                lock (_gate)
+                if (sw.ElapsedTicks >= nextRetryTick)
                 {
-                    if (_appSystem != null) _appSystem.MixInto(left, right, Block);
-                    else _system?.MixInto(left, right, Block);
+                    nextRetryTick = sw.ElapsedTicks + RetryIntervalTicks;
+                    TryRecoverDevices();
                 }
 
-                // Envoie le son du jeu pur (AVANT mixage du micro) vers un éventuel câble virtuel Discord sur le PC de stream.
-                if (App.Link is { HasGameAudioTargets: true } link)
+                long target = (long)(sw.Elapsed.TotalSeconds * AudioCaptureSource.SampleRate);
+                if (target - produced > AudioCaptureSource.SampleRate / 5) produced = target - Block;
+
+                while (produced + Block <= target && _running)
                 {
+                    Array.Clear(left);
+                    Array.Clear(right);
+                    Array.Clear(micLeft);
+                    Array.Clear(micRight);
+                    lock (_gate)
+                    {
+                        if (_appSystem != null) _appSystem.MixInto(left, right, Block);
+                        else _system?.MixInto(left, right, Block);
+                    }
+
+                    // Envoie le son du jeu pur (AVANT mixage du micro) vers un éventuel câble virtuel Discord sur le PC de stream.
+                    if (App.Link is { HasGameAudioTargets: true } link)
+                    {
+                        for (int i = 0; i < Block; i++)
+                        {
+                            left[i] = SoftClip(left[i]);
+                            right[i] = SoftClip(right[i]);
+                        }
+                        link.SendGameAudioBlock(left, right, Block);
+                    }
+
+                    lock (_gate)
+                    {
+                        if (_micSender != null) _mic?.MixInto(micLeft, micRight, Block);
+                        else _mic?.MixInto(left, right, Block);
+                    }
                     for (int i = 0; i < Block; i++)
                     {
                         left[i] = SoftClip(left[i]);
                         right[i] = SoftClip(right[i]);
                     }
-                    link.SendGameAudioBlock(left, right, Block);
-                }
 
-                lock (_gate)
-                {
-                    if (_micSender != null) _mic?.MixInto(micLeft, micRight, Block);
-                    else _mic?.MixInto(left, right, Block);
-                }
-                for (int i = 0; i < Block; i++)
-                {
-                    left[i] = SoftClip(left[i]);
-                    right[i] = SoftClip(right[i]);
-                }
-
-                if (_directSender != null)
-                {
-                    long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
-                    _directSender.SendAudio(left, right, Block, tsUs, isMic: false);
-                }
-                else if (_sender != null)
-                {
-                    for (int i = 0; i < Block; i++)
+                    if (_directSender != null)
                     {
-                        planar[i] = left[i];
-                        planar[Block + i] = right[i];
+                        long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
+                        _directSender.SendAudio(left, right, Block, tsUs, isMic: false);
                     }
-                    fixed (float* p = planar) _sender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
-                }
-
-                if (_micSender != null)
-                {
-                    for (int i = 0; i < Block; i++)
+                    else if (_sender != null)
                     {
-                        micPlanar[i] = SoftClip(micLeft[i]);
-                        micPlanar[Block + i] = SoftClip(micRight[i]);
+                        for (int i = 0; i < Block; i++)
+                        {
+                            planar[i] = left[i];
+                            planar[Block + i] = right[i];
+                        }
+                        fixed (float* p = planar) _sender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
                     }
-                    fixed (float* p = micPlanar) _micSender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
+
+                    if (_micSender != null)
+                    {
+                        for (int i = 0; i < Block; i++)
+                        {
+                            micPlanar[i] = SoftClip(micLeft[i]);
+                            micPlanar[Block + i] = SoftClip(micRight[i]);
+                        }
+                        fixed (float* p = micPlanar) _micSender.SendAudio(p, Block, 2, AudioCaptureSource.SampleRate);
+                    }
+                    produced += Block;
                 }
-                produced += Block;
+                long due = (produced + Block) * Stopwatch.Frequency / AudioCaptureSource.SampleRate;
+                timer.Wait(due - sw.ElapsedTicks);
             }
-            long due = (produced + Block) * Stopwatch.Frequency / AudioCaptureSource.SampleRate;
-            timer.Wait(due - sw.ElapsedTicks);
+            catch (Exception ex)
+            {
+                // Une erreur isolée ne doit ni couper le son jusqu'à la fin du direct, ni fermer Twinlane.
+                Log.WarnThrottled("audio-loop", "Mixage audio : " + ex, TimeSpan.FromSeconds(30));
+                Thread.Sleep(20);
+            }
         }
     }
 
@@ -410,12 +468,20 @@ internal sealed unsafe class AudioMixer : IDisposable
     public void Dispose()
     {
         _running = false;
+        _disposed = true;
         _thread?.Join(1000);
-        lock (_gate)
+        // Si un périphérique est en train de s'ouvrir, on n'attend pas : la fermeture se fera juste après.
+        if (Monitor.TryEnter(_configGate, 1500))
         {
-            _appSystem?.Dispose(); _appSystem = null; _appsKey = null;
-            _system?.Dispose(); _system = null; _systemKey = null;
-            _mic?.Dispose(); _mic = null; _micKey = null;
+            try { CloseAll(); } finally { Monitor.Exit(_configGate); }
         }
+        else System.Threading.Tasks.Task.Run(() => { lock (_configGate) CloseAll(); });
+    }
+
+    private void CloseAll()
+    {
+        Swap(ref _appSystem, null); _appsKey = null;
+        Swap(ref _system, null); _systemKey = null;
+        Swap(ref _mic, null); _micKey = null;
     }
 }

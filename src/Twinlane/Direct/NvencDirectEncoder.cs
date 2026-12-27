@@ -25,6 +25,7 @@ internal sealed unsafe class NvencDirectEncoder : IGpuVideoEncoder
     private static delegate* unmanaged[Cdecl]<IntPtr, uint, uint, uint, uint, int, int, byte*, int, IntPtr> _create;
     private static delegate* unmanaged[Cdecl]<IntPtr, int> _hasIntraRefresh;
     private static delegate* unmanaged[Cdecl]<IntPtr, IntPtr, long, int, byte*, uint, out uint, out int, out int, int> _encode;
+    private static delegate* unmanaged[Cdecl]<IntPtr, uint, int> _setBitrate;
     private static delegate* unmanaged[Cdecl]<IntPtr, void> _destroy;
 
     private readonly MediaFoundationGpuEncoder.FrameEncodedHandler _onFrame;
@@ -60,6 +61,7 @@ internal sealed unsafe class NvencDirectEncoder : IGpuVideoEncoder
                 _create = (delegate* unmanaged[Cdecl]<IntPtr, uint, uint, uint, uint, int, int, byte*, int, IntPtr>)NativeLibrary.GetExport(h, "fl_nvenc_create");
                 _hasIntraRefresh = (delegate* unmanaged[Cdecl]<IntPtr, int>)NativeLibrary.GetExport(h, "fl_nvenc_has_intra_refresh");
                 _encode = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, long, int, byte*, uint, out uint, out int, out int, int>)NativeLibrary.GetExport(h, "fl_nvenc_encode");
+                _setBitrate = (delegate* unmanaged[Cdecl]<IntPtr, uint, int>)NativeLibrary.GetExport(h, "fl_nvenc_set_bitrate");
                 _destroy = (delegate* unmanaged[Cdecl]<IntPtr, void>)NativeLibrary.GetExport(h, "fl_nvenc_destroy");
                 _lib = h;
                 error = null;
@@ -175,12 +177,21 @@ internal sealed unsafe class NvencDirectEncoder : IGpuVideoEncoder
             _retryIdrNext = true;
             return false;
         }
-        if (rc != 0 || size == 0) return false;
+        if (rc != 0 || size == 0)
+        {
+            // L'image clé demandée n'est pas partie : on la redemandera à la prochaine image.
+            _retryIdrNext |= wantIdr;
+            Log.WarnThrottled("nvenc-encode", $"NVENC : encodage refusé (code {rc})", TimeSpan.FromSeconds(10));
+            return false;
+        }
 
         _retryIdrNext = false;
         _onFrame(_outBuf.AsSpan(0, (int)size), isKey != 0, isKey != 0, timestampUs, encUs);
         return true;
     }
+
+    public bool TrySetBitrate(int bitrateMbps) =>
+        _session != IntPtr.Zero && _setBitrate(_session, (uint)Math.Clamp(bitrateMbps, 10, 250) * 1_000_000u) == 0;
 
     public void Dispose()
     {

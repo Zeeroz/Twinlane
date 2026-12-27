@@ -386,6 +386,17 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
         CodecSetUint32(_codecApi, CODECAPI_AVEncMPVGOPSize, (uint)(_fps * 2));
     }
 
+    public bool TrySetBitrate(int bitrateMbps)
+    {
+        lock (_submitGate)
+        {
+            if (!_running || _codecApi == IntPtr.Zero) return false;
+            uint bps = (uint)Math.Clamp(bitrateMbps, 10, 250) * 1_000_000u;
+            CodecSetUint32(_codecApi, CODECAPI_AVEncCommonMaxBitRate, bps);
+            return CodecSetUint32(_codecApi, CODECAPI_AVEncCommonMeanBitRate, bps) >= 0;
+        }
+    }
+
     public void ForceKeyFrame()
     {
         if (_codecApi != IntPtr.Zero)

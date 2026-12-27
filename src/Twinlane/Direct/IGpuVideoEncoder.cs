@@ -8,6 +8,8 @@ internal interface IGpuVideoEncoder : IDisposable
     DirectVideoCodec Codec { get; }
     string EncoderName { get; }
     bool IntraRefresh { get; }
+    /// <summary>Change le débit sans couper le flux. Retourne false si l'encodeur ne le permet pas.</summary>
+    bool TrySetBitrate(int bitrateMbps);
     bool EncodeTexture(ID3D11Texture2D nv12Texture, long timestampUs, bool forceKeyFrame);
 }
 

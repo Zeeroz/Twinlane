@@ -27,6 +27,10 @@ public sealed class StreamEngine : IDisposable
     private AudioMixer? _audio;
     private Thread? _videoThread;
     private volatile bool _running;
+    // Numéro de session : un thread resté bloqué dans un pilote ne doit pas reprendre du service après Arrêt puis Départ.
+    private volatile int _epoch;
+    private Task _audioConfig = Task.CompletedTask;
+    private volatile int _currentBitrateMbps;
 
     private DisplayInfo? _display;
     private TransportMode _transport;
@@ -67,6 +71,11 @@ public sealed class StreamEngine : IDisposable
     public string? GpuName { get; private set; }
     public string? EncoderName { get; private set; }
     public DirectVideoCodec ActiveCodec { get; private set; }
+    /// <summary>Débit appliqué en ce moment : inférieur au réglage quand le réseau perd des paquets.</summary>
+    public int CurrentBitrateMbps => _currentBitrateMbps;
+    public long ChunksResent => _directSender?.ChunksResent ?? 0;
+    /// <summary>Adresse d'écoute du direct (toutes par défaut ; boucle locale pour les essais).</summary>
+    internal System.Net.IPAddress? BindAddress { get; init; }
     public double AvgEncodeMs => _directSender?.AvgEncodeMs ?? 0;
     public long DirectBytesSent => _directSender?.BytesSent ?? 0;
     /// <summary>Priorité GPU de la capture (-7 = derrière le jeu, 0 = normale).</summary>
@@ -93,11 +102,13 @@ public sealed class StreamEngine : IDisposable
     public void Start(AppSettings s, DisplayInfo display)
     {
         if (_running) return;
+        int epoch = ++_epoch;
 
         _display = display;
         _transport = s.Transport;
         _directCodec = s.DirectCodec;
         _directBitrateMbps = Math.Clamp(s.DirectBitrateMbps, 15, 200);
+        _currentBitrateMbps = _directBitrateMbps;
         _directPort = s.DirectPort is > 1024 and < 65536 ? s.DirectPort : DirectProtocol.DefaultPort;
         _lowLatencyCapture = s.LowLatencyCapture;
         _fps = Math.Clamp(s.Fps, 10, 240);
@@ -115,7 +126,7 @@ public sealed class StreamEngine : IDisposable
 
         if (_transport == TransportMode.Direct)
         {
-            _directSender = new DirectVideoSender(_directPort);
+            _directSender = new DirectVideoSender(_directPort, BindAddress);
             SourceFullName = $"{Environment.MachineName.ToUpperInvariant()} ({name}) · UDP:{_directPort}";
             Log.Info($"Direct GPU : écran {display.DeviceName}, {(_targetHeight == 0 ? "natif" : _targetHeight + "p")}{_fps}, " +
                      $"codec {_directCodec}, {_directBitrateMbps} Mbps, port {_directPort}, priorité au jeu {_gamePriority}");
@@ -141,7 +152,7 @@ public sealed class StreamEngine : IDisposable
 
         _running = true;
         SetState(EngineState.Starting, null);
-        _videoThread = new Thread(_transport == TransportMode.Direct ? DirectVideoLoop : NdiVideoLoop)
+        _videoThread = new Thread(_transport == TransportMode.Direct ? () => DirectVideoLoop(epoch) : () => NdiVideoLoop(epoch))
         {
             IsBackground = true,
             Name = _transport == TransportMode.Direct ? "Twinlane Direct GPU" : "Twinlane vidéo NDI",
@@ -155,11 +166,22 @@ public sealed class StreamEngine : IDisposable
     {
         var a = _audio;
         if (a == null) return;
-        Task.Run(() => a.Configure(
-            s.SystemAudio, s.SystemAudioDeviceId, (float)s.SystemVolume,
-            s.Microphone, s.MicrophoneDeviceId, (float)s.MicrophoneVolume,
-            s.CapturedApps)).Wait();
+        // Ouvrir un périphérique audio peut prendre plusieurs secondes : jamais sur le thread de l'interface.
+        // Les demandes sont enchaînées et lisent les réglages au moment de s'exécuter : la dernière gagne.
+        _audioConfig = _audioConfig.ContinueWith(_ =>
+        {
+            try
+            {
+                a.Configure(
+                    s.SystemAudio, s.SystemAudioDeviceId, (float)s.SystemVolume,
+                    s.Microphone, s.MicrophoneDeviceId, (float)s.MicrophoneVolume,
+                    s.CapturedApps);
+            }
+            catch (Exception ex) { Log.Error("Réglage audio du direct", ex); }
+        }, TaskScheduler.Default);
     }
+
+    private bool Alive(int epoch) => _running && _epoch == epoch;
 
     public void SetVolumes(double system, double mic) => _audio?.SetVolumes((float)system, (float)mic);
 
@@ -167,8 +189,23 @@ public sealed class StreamEngine : IDisposable
     // Mode Direct GPU (Zero-Copy VRAM -> NVENC/AMF/QSV -> UDP)
     // -------------------------------------------------------------------------
 
-    private void DirectVideoLoop()
+    /// <summary>L'encodeur accepte des images mais n'en rend plus : il faut le recréer.</summary>
+    private sealed class EncoderStalledException : Exception
     {
+        public EncoderStalledException() : base(T("L'encodeur ne répond plus, redémarrage…", "The encoder stopped responding, restarting…")) { }
+    }
+
+    private void DirectVideoLoop(int epoch)
+    {
+        var sender = _directSender!;
+        var bitrate = new BitrateController(_directBitrateMbps);
+        bool canAdapt = true;
+        long nextAdapt = 0, adaptPkts = 0, adaptResent = 0, adaptIdr = 0;
+        int adaptSubs = 0;
+        // Images soumises depuis la dernière image rendue par l'encodeur (remis à zéro par son thread).
+        int pendingFrames = 0;
+        long pendingSince = 0;
+        var statGate = new object();
         using var mmcss = _gamePriority ? null : MmcssScope.Enter("Capture");
         using var timer = new PrecisionTimer();
         GpuDisplayCapturer? cap = null;
@@ -180,6 +217,7 @@ public sealed class StreamEngine : IDisposable
         long lastSend = 0, keepAlive = Stopwatch.Frequency / 4;
         long nextStats = long.MaxValue;
         long lastStatTick = 0;
+        long statResent = 0, statErrors = 0;
         long statSent = 0, statLate = 0, statSkipped = 0, statBytes = 0, statPkts = 0, statAudioPkts = 0, statIdr = 0, statKeys = 0, statRes = 0;
         int statGc0 = GC.CollectionCount(0), statGc1 = GC.CollectionCount(1), statGc2 = GC.CollectionCount(2);
         TimeSpan statCpu = TimeSpan.Zero;
@@ -211,8 +249,9 @@ public sealed class StreamEngine : IDisposable
 
         try
         {
-            while (_running)
+            while (Alive(epoch))
             {
+                bool needIdr = false;
                 try
                 {
                     if (cap == null || enc == null)
@@ -224,30 +263,34 @@ public sealed class StreamEngine : IDisposable
                         OutputHeight = cap.OutputHeight;
                         GpuName = cap.AdapterName;
 
-                        var sender = _directSender!;
                         DirectVideoCodec negotiatedCodec = _directCodec;
                         enc = GpuEncoderFactory.Create(
                             cap.Device, cap.AdapterName,
                             cap.OutputWidth, cap.OutputHeight,
-                            _fps, _directBitrateMbps, _directCodec,
+                            _fps, bitrate.CurrentMbps, _directCodec,
                             (annexB, isKey, hasConfig, tsUs, encodeUs) =>
                             {
                                 sender.ReportEncodeDurationUs(encodeUs);
                                 sender.SendEncodedFrame(annexB, isKey, hasConfig, negotiatedCodec, tsUs);
                                 Interlocked.Increment(ref _framesSent);
-                                encSamplesUs[encCount % encSamplesUs.Length] = encodeUs;
-                                encCount++;
-                                encTotalInWindow++;
-                                encSumUs += encodeUs;
-                                if (encodeUs > encMaxUs) encMaxUs = encodeUs;
+                                Interlocked.Exchange(ref pendingFrames, 0);
+                                lock (statGate)
+                                {
+                                    encSamplesUs[encCount % encSamplesUs.Length] = encodeUs;
+                                    encCount++;
+                                    encTotalInWindow++;
+                                    encSumUs += encodeUs;
+                                    if (encodeUs > encMaxUs) encMaxUs = encodeUs;
+                                }
                             });
                         negotiatedCodec = ActiveCodec = enc.Codec;
                         EncoderName = enc.EncoderName;
-                        failures = 0;
+                        _currentBitrateMbps = bitrate.CurrentMbps;
+                        Interlocked.Exchange(ref pendingFrames, 0);
                         next = sw.ElapsedTicks;
-                        SetState(EngineState.Live, null);
+                        SetState(EngineState.Live, null, epoch);
                         Log.Info($"Direct GPU actif : {cap.SourceWidth}x{cap.SourceHeight} → {cap.OutputWidth}x{cap.OutputHeight}@{_fps}, " +
-                                 $"{enc.EncoderName} ({enc.Codec}, {_directBitrateMbps} Mbps), priorité GPU {cap.GpuPriority}");
+                                 $"{enc.EncoderName} ({enc.Codec}, {bitrate.CurrentMbps} Mbps), priorité GPU {cap.GpuPriority}");
                         lastStatTick = sw.ElapsedTicks;
                         nextStats = lastStatTick + Stopwatch.Frequency * (_detailedLogs ? 5 : 30);
                     }
@@ -260,10 +303,11 @@ public sealed class StreamEngine : IDisposable
                         lastStatTick = nowTick;
                         nextStats = nowTick + statIntervalTicks;
 
-                        var snd = _directSender!;
+                        var snd = sender;
                         long sent = FramesSent, late = FramesLate, skipped = FramesSkipped, resChg = Interlocked.Read(ref _resChanges);
                         long bytes = snd.BytesSent, pkts = snd.PacketsSent, apkts = snd.AudioPacketsSent;
                         long idrs = snd.IdrRequestsReceived, keys = snd.KeyFramesSent;
+                        long resent = snd.ChunksResent, sendErrs = snd.SendErrors;
                         int maxFrameB = snd.ConsumeMaxFrameBytes();
 
                         long dSent = sent - statSent, dLate = late - statLate, dSkip = skipped - statSkipped;
@@ -273,7 +317,8 @@ public sealed class StreamEngine : IDisposable
                         if (dSent > 0 || _detailedLogs)
                         {
                             var capSt = ComputeStats(capSumUs, capTotalInWindow, capMaxUs, capSamplesUs, capCount, sortScratch);
-                            var encSt = ComputeStats(encSumUs, encTotalInWindow, encMaxUs, encSamplesUs, encCount, sortScratch);
+                            (double avg, double p95, double max) encSt;
+                            lock (statGate) encSt = ComputeStats(encSumUs, encTotalInWindow, encMaxUs, encSamplesUs, encCount, sortScratch);
                             double mbps = (dBytes * 8.0) / (sec * 1e6);
                             double avgFrameKb = dSent > 0 ? (dBytes / (double)dSent / 1024.0) : 0;
 
@@ -299,7 +344,7 @@ public sealed class StreamEngine : IDisposable
                             Log.Info($"Télémétrie Direct {sec:0}s : {dSent / sec:0.0}/{_fps} i/s ({dSkip / sec:0.0} ident., {dLate} ret., {dRes} resChg) | " +
                                      $"cap {capSt.avg:0.00}/{capSt.p95:0.00}/{capSt.max:0.00} ms | " +
                                      $"enc {encSt.avg:0.00}/{encSt.p95:0.00}/{encSt.max:0.00} ms | " +
-                                     $"réseau {mbps:0.0} Mb/s ({dPkts / sec:0} vPkt/s, {dApkts / sec:0} aPkt/s, trame moy {avgFrameKb:0} / max {maxFrameB / 1024} Ko, IDR {dKeys}/{dIdr}, {Connections} OBS) | " +
+                                     $"réseau {mbps:0.0} Mb/s ({dPkts / sec:0} vPkt/s, {dApkts / sec:0} aPkt/s, trame moy {avgFrameKb:0} / max {maxFrameB / 1024} Ko, IDR {dKeys}/{dIdr}, renvoyés {resent - statResent}, err {sendErrs - statErrors}, débit {bitrate.CurrentMbps}/{_directBitrateMbps}, {Connections} OBS) | " +
                                      $"CPU {cpuPct:0.0}% | RAM {wsMb} Mo (priv {privMb}, {threads} thr, GC {g0 - statGc0}/{g1 - statGc1}/{g2 - statGc2}) | " +
                                      $"audio : {audioInfo}{audioErr}");
                             statGc0 = g0; statGc1 = g1; statGc2 = g2;
@@ -307,15 +352,42 @@ public sealed class StreamEngine : IDisposable
 
                         statSent = sent; statLate = late; statSkipped = skipped; statRes = resChg;
                         statBytes = bytes; statPkts = pkts; statAudioPkts = apkts; statIdr = idrs; statKeys = keys;
-                        capCount = encCount = 0; capSumUs = encSumUs = 0; capMaxUs = encMaxUs = 0; capTotalInWindow = encTotalInWindow = 0;
+                        statResent = resent; statErrors = sendErrs;
+                        capCount = 0; capSumUs = 0; capMaxUs = 0; capTotalInWindow = 0;
+                        lock (statGate) { encCount = 0; encSumUs = 0; encMaxUs = 0; encTotalInWindow = 0; }
                     }
 
                     // Veille complète quand aucun OBS n'est abonné : 0 % GPU / 0 % CPU.
-                    if (!_directSender!.HasSubscribers)
+                    if (!sender.HasSubscribers)
                     {
+                        Interlocked.Exchange(ref pendingFrames, 0);
                         Thread.Sleep(50);
                         next = sw.ElapsedTicks;
                         continue;
+                    }
+
+                    // Une fois par seconde : le débit suit ce que le réseau laisse vraiment passer.
+                    if (sw.ElapsedTicks >= nextAdapt)
+                    {
+                        nextAdapt = sw.ElapsedTicks + Stopwatch.Frequency;
+                        long pkts = sender.PacketsSent, resent = sender.ChunksResent, idrs = sender.IdrRequestsReceived;
+                        int subs = sender.SubscriberCount;
+                        if (subs != adaptSubs) { adaptSubs = subs; bitrate.Settle(); }
+                        if (canAdapt && bitrate.Update(pkts - adaptPkts, resent - adaptResent, idrs - adaptIdr) is { } mbps)
+                        {
+                            if (enc.TrySetBitrate(mbps))
+                            {
+                                Log.Info($"Débit adapté au réseau : {_currentBitrateMbps} → {mbps} Mbps ({resent - adaptResent} renvois / {pkts - adaptPkts} paquets, {idrs - adaptIdr} images clés demandées)");
+                                _currentBitrateMbps = mbps;
+                            }
+                            else
+                            {
+                                canAdapt = false;
+                                bitrate = new BitrateController(_directBitrateMbps);
+                                Log.Warn("Débit fixe : cet encodeur ne permet pas de le changer en direct");
+                            }
+                        }
+                        adaptPkts = pkts; adaptResent = resent; adaptIdr = idrs;
                     }
 
                     // Cadencement exact : évite d'encoder à 240 FPS quand le jeu dépasse la fréquence cible (ex. 60 FPS),
@@ -323,7 +395,7 @@ public sealed class StreamEngine : IDisposable
                     long now = sw.ElapsedTicks;
                     if (next > now) timer.Wait((long)(next - now));
 
-                    bool needIdr = _directSender.ConsumeIdrRequest();
+                    needIdr = sender.ConsumeIdrRequest();
                     bool needKeepAlive = sw.ElapsedTicks - lastSend >= keepAlive;
                     uint captureWaitMs = (uint)Math.Clamp(1000 / _fps / 2, 1, 8);
 
@@ -338,15 +410,23 @@ public sealed class StreamEngine : IDisposable
                         if (capUs > capMaxUs) capMaxUs = capUs;
 
                         long tsUs = sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency;
+                        if (Interlocked.Increment(ref pendingFrames) == 1) pendingSince = sw.ElapsedTicks;
                         if (enc.EncodeTexture(nv12, tsUs, forceKeyFrame: needIdr))
                         {
                             lastSend = sw.ElapsedTicks;
+                            needIdr = false;
+                            failures = 0;
                         }
+                        if (Volatile.Read(ref pendingFrames) >= 10 && sw.ElapsedTicks - pendingSince > Stopwatch.Frequency * 3 / 2)
+                            throw new EncoderStalledException();
                     }
                     else
                     {
                         Interlocked.Increment(ref _framesSkipped);
                     }
+
+                    // Image clé demandée mais pas partie (écran sans nouvelle image, encodeur occupé) : on la garde pour l'image suivante.
+                    if (needIdr) { sender.RequestIdr(); needIdr = false; }
 
                     next += period;
                     now = sw.ElapsedTicks;
@@ -356,8 +436,16 @@ public sealed class StreamEngine : IDisposable
                         next = now + period;
                     }
                 }
+                catch (EncoderStalledException ex)
+                {
+                    DisposeDirect(ref cap, ref enc);
+                    Log.Warn("Encodeur GPU sans réponse : recréation");
+                    SetState(EngineState.Recovering, ex.Message, epoch);
+                    Thread.Sleep(Math.Min(200 * ++failures, 2000));
+                }
                 catch (CaptureLostException ex)
                 {
+                    if (needIdr) sender.RequestIdr();
                     // Réacquisition rapide à la volée (ex. changement de résolution 4:3 en jeu ou Alt-Tab) sans couper l'encodeur ni OBS.
                     if (cap != null && enc != null && cap.TryReacquireInPlace())
                     {
@@ -368,14 +456,14 @@ public sealed class StreamEngine : IDisposable
                     }
                     DisposeDirect(ref cap, ref enc);
                     Log.WarnThrottled("capture-lost", "Capture perdue : " + ex.Message, TimeSpan.FromSeconds(10));
-                    SetState(EngineState.Recovering, ex.Message);
+                    SetState(EngineState.Recovering, ex.Message, epoch);
                     Thread.Sleep(Math.Min(100 * ++failures, 1000));
                 }
                 catch (Exception ex)
                 {
                     DisposeDirect(ref cap, ref enc);
                     Log.Error("Erreur vidéo Direct GPU", ex);
-                    SetState(EngineState.Error, ex.Message);
+                    SetState(EngineState.Error, ex.Message, epoch);
                     Thread.Sleep(2000);
                 }
             }
@@ -398,8 +486,9 @@ public sealed class StreamEngine : IDisposable
     // Mode NDI (compatibilité DistroAV, optimisé basse latence)
     // -------------------------------------------------------------------------
 
-    private void NdiVideoLoop()
+    private void NdiVideoLoop(int epoch)
     {
+        var sender = _sender!;
         using var mmcss = _gamePriority ? null : MmcssScope.Enter("Capture");
         using var timer = new PrecisionTimer();
         DisplayCapturer? cap = null;
@@ -412,7 +501,7 @@ public sealed class StreamEngine : IDisposable
 
         try
         {
-            while (_running)
+            while (Alive(epoch))
             {
                 try
                 {
@@ -425,7 +514,7 @@ public sealed class StreamEngine : IDisposable
                         GpuName = cap.AdapterName;
                         failures = 0;
                         next = sw.ElapsedTicks;
-                        SetState(EngineState.Live, null);
+                        SetState(EngineState.Live, null, epoch);
                         Log.Info($"Capture NDI {cap.SourceWidth}x{cap.SourceHeight} → {cap.OutputWidth}x{cap.OutputHeight} sur {cap.AdapterName}, priorité GPU {cap.GpuPriority}, basse latence {_lowLatencyCapture}");
                         nextStats = sw.ElapsedTicks + statsEvery;
                     }
@@ -457,7 +546,7 @@ public sealed class StreamEngine : IDisposable
                         long t = sw.ElapsedTicks;
                         if (!cap.LastWasRepeat || t - lastSend >= keepAlive)
                         {
-                            _sender!.SendVideoAsync(data, cap.OutputWidth, cap.OutputHeight, stride, NdiLib.FourCC_UYVY, _fps, 1);
+                            sender.SendVideoAsync(data, cap.OutputWidth, cap.OutputHeight, stride, NdiLib.FourCC_UYVY, _fps, 1);
                             lastSend = t;
                         }
                         else Interlocked.Increment(ref _framesSkipped);
@@ -475,30 +564,30 @@ public sealed class StreamEngine : IDisposable
                 }
                 catch (CaptureLostException ex)
                 {
-                    DisposeCapturer(ref cap);
+                    DisposeCapturer(ref cap, sender);
                     Log.WarnThrottled("capture-lost", "Capture perdue : " + ex.Message, TimeSpan.FromSeconds(10));
-                    SetState(EngineState.Recovering, ex.Message);
+                    SetState(EngineState.Recovering, ex.Message, epoch);
                     Thread.Sleep(Math.Min(100 * ++failures, 1000));
                 }
                 catch (Exception ex)
                 {
-                    DisposeCapturer(ref cap);
+                    DisposeCapturer(ref cap, sender);
                     Log.Error("Erreur vidéo NDI", ex);
-                    SetState(EngineState.Error, ex.Message);
+                    SetState(EngineState.Error, ex.Message, epoch);
                     Thread.Sleep(2000);
                 }
             }
         }
         finally
         {
-            DisposeCapturer(ref cap);
+            DisposeCapturer(ref cap, sender);
         }
     }
 
-    private void DisposeCapturer(ref DisplayCapturer? cap)
+    private static void DisposeCapturer(ref DisplayCapturer? cap, NdiSender sender)
     {
         if (cap == null) return;
-        try { _sender?.FlushVideo(); } catch { /* ignoré */ }
+        try { sender.FlushVideo(); } catch { /* ignoré */ }
         cap.Dispose();
         cap = null;
     }
@@ -508,24 +597,35 @@ public sealed class StreamEngine : IDisposable
         if (!_running && _sender == null && _directSender == null) return;
         _running = false;
         App.Link?.SetDirectStreamAnnouncement(false, "", _directPort);
-        _videoThread?.Join(3000);
+        var thread = _videoThread;
         _videoThread = null;
+        bool ended = thread == null || thread.Join(3000);
         _audio?.Dispose();
         _audio = null;
-        _directSender?.Dispose();
+        _directSender?.Dispose(); // libère le port tout de suite ; un envoi tardif est simplement ignoré
         _directSender = null;
-        _sender?.Dispose();
+        var ndi = _sender;
+        var ndiMic = _micSender;
         _sender = null;
-        _micSender?.Dispose();
         _micSender = null;
+        void ReleaseNdi() { ndi?.Dispose(); ndiMic?.Dispose(); }
+        if (ended) ReleaseNdi();
+        else
+        {
+            // Pilote graphique bloqué : on ne détruit pas sous ses pieds ce que le thread utilise encore.
+            Log.Warn("Le thread vidéo ne s'est pas arrêté en 3 s : libération différée");
+            Task.Run(() => { thread!.Join(); ReleaseNdi(); });
+        }
         OutputWidth = OutputHeight = 0;
         EncoderName = null;
         Log.Info($"Direct coupé : {FramesSent} images, {FramesLate} retard(s), {FramesSkipped} identiques ignorées");
         SetState(EngineState.Stopped, null);
     }
 
-    private void SetState(EngineState state, string? message)
+    /// <param name="epoch">Session qui parle ; les messages d'une session terminée sont ignorés.</param>
+    private void SetState(EngineState state, string? message, int epoch = 0)
     {
+        if (epoch != 0 && !Alive(epoch)) return;
         if (State == state && StatusMessage == message) return;
         if (State != state) Log.Info($"État : {State} → {state}" + (message != null ? " (" + message + ")" : ""));
         State = state;

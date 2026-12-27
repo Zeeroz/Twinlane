@@ -66,13 +66,15 @@ internal sealed class AudioLinkSender : IDisposable
 
     private readonly LinkDiscovery _discovery;
     private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-    private readonly object _gate = new();
+    private readonly object _gate = new(); // tenu très brièvement : partagé avec le thread audio
     // Mode simple : une capture « tout sauf un processus ».
     private AudioCaptureSource? _source;
     private int _excludedPid = -1;
     // Mode applications : une capture par application qui joue du son (quand OBS et Twinlane sont à exclure tous les deux).
     private readonly Dictionary<int, AudioCaptureSource> _apps = new();
-    private Thread? _thread;
+    private Thread? _thread, _watchThread;
+    private readonly ManualResetEventSlim _stop = new(false);
+    private volatile SocketAddress[] _targets = Array.Empty<SocketAddress>();
     private volatile bool _running;
 
     public float Volume { get; set; } = 1f;
@@ -94,6 +96,39 @@ internal sealed class AudioLinkSender : IDisposable
         _running = true;
         _thread = new Thread(Run) { IsBackground = true, Name = "Twinlane partage audio", Priority = ThreadPriority.Highest };
         _thread.Start();
+        _watchThread = new Thread(Watch) { IsBackground = true, Name = "Twinlane partage (surveillance)" };
+        _watchThread.Start();
+    }
+
+    /// <summary>
+    /// Tout ce qui peut prendre du temps (recherche d'OBS, ouverture de captures, liste des PC) :
+    /// à part, pour que le thread audio envoie ses blocs de 5 ms sans jamais attendre.
+    /// </summary>
+    private void Watch()
+    {
+        var sw = Stopwatch.StartNew();
+        double nextCapture = 0;
+        while (_running)
+        {
+            try
+            {
+                var peers = _discovery.Peers(PcRole.Game).Where(p => p.WantsReturn).ToList();
+                _targets = AudioPacket.Targets(peers, LinkDiscovery.AudioPort);
+                Targets = peers.Select(p => p.Machine).Distinct().ToArray();
+
+                if (sw.Elapsed.TotalSeconds >= nextCapture)
+                {
+                    nextCapture = sw.Elapsed.TotalSeconds + 2;
+                    EnsureCapture();
+                }
+            }
+            catch (Exception ex)
+            {
+                Error = ex.Message;
+                Log.WarnThrottled("share-watch", "Partage du son : " + ex.Message, TimeSpan.FromMinutes(1));
+            }
+            _stop.Wait(500);
+        }
     }
 
     private void Run()
@@ -107,57 +142,50 @@ internal sealed class AudioLinkSender : IDisposable
         uint seq = 0;
         var sw = Stopwatch.StartNew();
         long produced = 0;
-        double nextCapture = 0, nextPeers = 0;
-        var targets = Array.Empty<SocketAddress>();
 
         while (_running)
         {
-            double now = sw.Elapsed.TotalSeconds;
-            if (now >= nextCapture)
+            try
             {
-                nextCapture = now + 2;
-                try { EnsureCapture(); } catch (Exception ex) { Error = ex.Message; }
-            }
-            if (now >= nextPeers)
-            {
-                nextPeers = now + 0.5;
-                var peers = _discovery.Peers(PcRole.Game).Where(p => p.WantsReturn).ToList();
-                targets = AudioPacket.Targets(peers, LinkDiscovery.AudioPort);
-                Targets = peers.Select(p => p.Machine).Distinct().ToArray();
-            }
+                long target = (long)(sw.Elapsed.TotalSeconds * AudioCaptureSource.SampleRate);
+                if (target - produced > AudioCaptureSource.SampleRate / 5) produced = target - block;
 
-            long target = (long)(sw.Elapsed.TotalSeconds * AudioCaptureSource.SampleRate);
-            if (target - produced > AudioCaptureSource.SampleRate / 5) produced = target - block;
-
-            while (produced + block <= target && _running)
-            {
-                Array.Clear(left);
-                Array.Clear(right);
-                float peak = 0;
-                lock (_gate)
+                while (produced + block <= target && _running)
                 {
-                    if (_source != null)
+                    Array.Clear(left);
+                    Array.Clear(right);
+                    float peak = 0;
+                    lock (_gate)
                     {
-                        _source.Volume = Volume;
-                        _source.MixInto(left, right, block);
-                        peak = _source.Peak;
+                        if (_source != null)
+                        {
+                            _source.Volume = Volume;
+                            _source.MixInto(left, right, block);
+                            peak = _source.Peak;
+                        }
+                        foreach (var app in _apps.Values)
+                        {
+                            app.Volume = Volume;
+                            app.MixInto(left, right, block);
+                            peak = Math.Max(peak, app.Peak);
+                        }
                     }
-                    foreach (var app in _apps.Values)
-                    {
-                        app.Volume = Volume;
-                        app.MixInto(left, right, block);
-                        peak = Math.Max(peak, app.Peak);
-                    }
-                }
-                Peak = peak;
+                    Peak = peak;
 
-                if (targets.Length > 0)
-                {
-                    AudioPacket.WriteHeader(packet, seq++, block);
-                    for (int i = 0; i < block; i++) AudioPacket.WriteFrame(packet, i, left[i], right[i]);
-                    AudioPacket.Send(_socket, packet, targets);
+                    var targets = _targets;
+                    if (targets.Length > 0)
+                    {
+                        AudioPacket.WriteHeader(packet, seq++, block);
+                        for (int i = 0; i < block; i++) AudioPacket.WriteFrame(packet, i, left[i], right[i]);
+                        AudioPacket.Send(_socket, packet, targets);
+                    }
+                    produced += block;
                 }
-                produced += block;
+            }
+            catch (Exception ex)
+            {
+                Log.WarnThrottled("share-loop", "Partage du son : " + ex, TimeSpan.FromSeconds(30));
+                Thread.Sleep(20);
             }
 
             long due = (produced + block) * Stopwatch.Frequency / AudioCaptureSource.SampleRate;
@@ -180,39 +208,69 @@ internal sealed class AudioLinkSender : IDisposable
         }
 
         int exclude = obs.Count > 0 ? obs.Min() : Environment.ProcessId;
-        lock (_gate)
+        ClearApps();
+        if (_source != null && _source.Error == null && exclude == _excludedPid && !DefaultOutputMoved(_source)) return;
+        SetSource(null);
+
+        if (ProcessLoopbackCapture.TryCreate(exclude, exclude: true, out var cap, out _))
         {
-            DisposeApps();
-            if (_source != null && _source.Error == null && exclude == _excludedPid) return;
-            _source?.Dispose();
-            _source = null;
-
-            if (ProcessLoopbackCapture.TryCreate(exclude, exclude: true, out var cap, out var err))
-            {
-                try
-                {
-                    _source = new AudioCaptureSource(cap!, "Son du PC de stream");
-                    _excludedPid = exclude;
-                    ExcludesObs = obs.Count > 0;
-                    Error = null;
-                    Log.Info($"Partage : capture de tout le son sauf {(obs.Count > 0 ? "OBS" : "Twinlane")} (PID {exclude})");
-                    return;
-                }
-                catch (Exception ex) { cap!.Dispose(); err = ex.Message; }
-            }
-
-            // Windows trop ancien : capture classique de la sortie par défaut (OBS n'est alors pas exclu).
-            var device = AudioDevices.Resolve(null, capture: false);
-            if (device == null) { Error = T("Aucune sortie audio trouvée.", "No audio output found."); return; }
             try
             {
-                _source = new AudioCaptureSource(device, loopback: true);
+                SetSource(new AudioCaptureSource(cap!, "Son du PC de stream"));
                 _excludedPid = exclude;
-                ExcludesObs = false;
+                ExcludesObs = obs.Count > 0;
                 Error = null;
+                Log.Info($"Partage : capture de tout le son sauf {(obs.Count > 0 ? "OBS" : "Twinlane")} (PID {exclude})");
+                return;
             }
-            catch (Exception ex) { device.Dispose(); Error = ex.Message; }
+            catch { cap!.Dispose(); }
         }
+
+        // Windows trop ancien : capture classique de la sortie par défaut (OBS n'est alors pas exclu).
+        var device = AudioDevices.Resolve(null, capture: false);
+        if (device == null) { Error = T("Aucune sortie audio trouvée.", "No audio output found."); return; }
+        try
+        {
+            SetSource(new AudioCaptureSource(device, loopback: true));
+            _excludedPid = exclude;
+            ExcludesObs = false;
+            Error = null;
+        }
+        catch (Exception ex) { device.Dispose(); Error = ex.Message; }
+    }
+
+    private static bool DefaultOutputMoved(AudioCaptureSource source) =>
+        source.EndpointId != null && AudioDevices.ResolveId(null, capture: false) is { } id && id != source.EndpointId;
+
+    /// <summary>Met en place une capture déjà ouverte ; l'ancienne est fermée hors du verrou.</summary>
+    private void SetSource(AudioCaptureSource? source)
+    {
+        AudioCaptureSource? old;
+        lock (_gate) { old = _source; _source = source; }
+        old?.Dispose();
+    }
+
+    /// <summary>Garde les applications de <paramref name="keep"/>, ajoute <paramref name="add"/>, ferme le reste hors du verrou.</summary>
+    private void SetApps(HashSet<int> keep, Dictionary<int, AudioCaptureSource> add)
+    {
+        var old = new List<AudioCaptureSource>();
+        lock (_gate)
+        {
+            foreach (var pid in _apps.Keys.ToList())
+            {
+                if (keep.Contains(pid)) continue;
+                old.Add(_apps[pid]);
+                _apps.Remove(pid);
+            }
+            foreach (var kv in add) _apps[kv.Key] = kv.Value;
+        }
+        foreach (var a in old) a.Dispose();
+    }
+
+    private void ClearApps()
+    {
+        if (_apps.Count > 0) SetApps(new HashSet<int>(), new Dictionary<int, AudioCaptureSource>());
+        CapturedApps = Array.Empty<string>();
     }
 
     private void EnsureAppCaptures(List<int> obs)
@@ -221,31 +279,26 @@ internal sealed class AudioLinkSender : IDisposable
         var excluded = new List<int>(obs) { Environment.ProcessId };
         var wanted = PickApps(AudioSessionPids(), tree, excluded);
 
-        lock (_gate)
-        {
-            _source?.Dispose();
-            _source = null;
-            _excludedPid = -1;
+        SetSource(null);
+        _excludedPid = -1;
 
-            foreach (var pid in _apps.Keys.ToList())
-            {
-                if (wanted.Contains(pid) && _apps[pid].Error == null) continue;
-                _apps[pid].Dispose();
-                _apps.Remove(pid);
-            }
-            foreach (var pid in wanted)
-            {
-                if (_apps.ContainsKey(pid)) continue;
-                if (!ProcessLoopbackCapture.TryCreate(pid, exclude: false, out var cap, out _)) continue;
-                try { _apps[pid] = new AudioCaptureSource(cap!, "Application " + pid); }
-                catch { cap!.Dispose(); }
-            }
-            ExcludesObs = true;
-            Error = null;
-            var apps = _apps.Keys.Select(NameOf).ToArray();
-            if (!apps.SequenceEqual(CapturedApps)) Log.Info("Partage : capture par application : " + string.Join(", ", apps));
-            CapturedApps = apps;
+        // Seul le thread de surveillance modifie _apps : la lecture sans verrou est sûre ici.
+        var keep = _apps.Where(kv => wanted.Contains(kv.Key) && kv.Value.Error == null).Select(kv => kv.Key).ToHashSet();
+        var add = new Dictionary<int, AudioCaptureSource>();
+        foreach (var pid in wanted)
+        {
+            if (keep.Contains(pid)) continue;
+            if (!ProcessLoopbackCapture.TryCreate(pid, exclude: false, out var cap, out _)) continue;
+            try { add[pid] = new AudioCaptureSource(cap!, "Application " + pid); }
+            catch { cap!.Dispose(); }
         }
+        SetApps(keep, add);
+
+        ExcludesObs = true;
+        Error = null;
+        var apps = _apps.Keys.Select(NameOf).ToArray();
+        if (!apps.SequenceEqual(CapturedApps)) Log.Info("Partage : capture par application : " + string.Join(", ", apps));
+        CapturedApps = apps;
     }
 
     /// <summary>
@@ -318,23 +371,16 @@ internal sealed class AudioLinkSender : IDisposable
         return list;
     }
 
-    private void DisposeApps()
-    {
-        foreach (var a in _apps.Values) a.Dispose();
-        _apps.Clear();
-        CapturedApps = Array.Empty<string>();
-    }
-
     public void Dispose()
     {
         _running = false;
+        _stop.Set();
         _thread?.Join(1000);
-        lock (_gate)
-        {
-            _source?.Dispose();
-            _source = null;
-            DisposeApps();
-        }
+        void CloseAll() { SetSource(null); ClearApps(); }
+        var watch = _watchThread;
+        // Si une capture est en train de s'ouvrir, on n'attend pas : fermeture dès qu'elle a répondu.
+        if (watch == null || watch.Join(1000)) CloseAll();
+        else System.Threading.Tasks.Task.Run(() => { watch.Join(); CloseAll(); });
         _socket.Close();
     }
 }
@@ -359,6 +405,8 @@ internal sealed class MicLinkSender : IDisposable
     public string DeviceId { get; }
     public string DeviceName => _capture.DeviceName;
     public string? Error => _capture.Error;
+    /// <summary>Identifiant du micro réellement ouvert.</summary>
+    public string? EndpointId => _capture.EndpointId;
     public float Peak { get; private set; }
     public string[] Targets { get; private set; } = Array.Empty<string>();
 

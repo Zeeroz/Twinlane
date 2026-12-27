@@ -15,7 +15,7 @@
     <RootNamespace>Twinlane</RootNamespace>
     <ApplicationIcon>Assets\twinlane.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0-preview.2</Version>
+    <Version>0.1.0-preview.3</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Twinlane</Product>
     <Description>Diffuse l'écran et le son de ton PC de jeu vers OBS sur ton PC de stream en Direct GPU (~3 ms), sans carte d'acquisition.</Description>
