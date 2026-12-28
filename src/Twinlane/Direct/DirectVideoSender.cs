@@ -43,6 +43,9 @@ internal sealed class DirectVideoSender : IDisposable
 
     private readonly Socket _socket;
     private readonly ConcurrentDictionary<string, Subscriber> _subscribers = new();
+    // Abonnements et expiration viennent de threads différents : sans verrou, une ancienne liste
+    // de destinataires pourrait écraser la nouvelle et priver un récepteur de vidéo.
+    private readonly object _subscribersGate = new();
     private readonly Thread _rxThread;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly byte[] _videoPacket = new byte[DirectProtocol.MaxPacketSize];
@@ -312,16 +315,19 @@ internal sealed class DirectVideoSender : IDisposable
                 {
                     case DirectPacketType.Subscribe:
                     {
-                        bool added = !_subscribers.ContainsKey(key);
-                        _subscribers[key] = new Subscriber
+                        bool added;
+                        lock (_subscribersGate)
                         {
-                            EndPoint = ep,
-                            Address = ep.Serialize(),
-                            LastSeenMs = nowMs,
-                        };
+                            added = !_subscribers.TryGetValue(key, out var known);
+                            if (known != null) known.LastSeenMs = nowMs;
+                            else
+                            {
+                                _subscribers[key] = new Subscriber { EndPoint = ep, Address = ep.Serialize(), LastSeenMs = nowMs };
+                                RebuildTargets();
+                            }
+                        }
                         if (added)
                         {
-                            RebuildTargets();
                             Interlocked.Exchange(ref _idrRequested, 1);
                             Log.Info($"Direct : récepteur OBS connecté ({ep})");
                         }
@@ -329,11 +335,13 @@ internal sealed class DirectVideoSender : IDisposable
                     }
                     case DirectPacketType.Unsubscribe:
                     {
-                        if (_subscribers.TryRemove(key, out _))
+                        bool gone;
+                        lock (_subscribersGate)
                         {
-                            RebuildTargets();
-                            Log.Info($"Direct : récepteur OBS déconnecté ({ep})");
+                            gone = _subscribers.TryRemove(key, out _);
+                            if (gone) RebuildTargets();
                         }
+                        if (gone) Log.Info($"Direct : récepteur OBS déconnecté ({ep})");
                         break;
                     }
                     case DirectPacketType.IdrRequest:
@@ -375,19 +383,17 @@ internal sealed class DirectVideoSender : IDisposable
         if (now < Volatile.Read(ref _nextPruneMs)) return;
         Volatile.Write(ref _nextPruneMs, now + 1000);
 
-        bool removed = false;
-        foreach (var kv in _subscribers)
+        lock (_subscribersGate)
         {
-            if (now - kv.Value.LastSeenMs > SubscriberTimeoutMs)
+            bool removed = false;
+            foreach (var kv in _subscribers)
             {
-                if (_subscribers.TryRemove(kv.Key, out var old))
-                {
-                    removed = true;
-                    Log.Info($"Direct : récepteur OBS expiré ({old.EndPoint})");
-                }
+                if (now - kv.Value.LastSeenMs <= SubscriberTimeoutMs || !_subscribers.TryRemove(kv.Key, out var old)) continue;
+                removed = true;
+                Log.Info($"Direct : récepteur OBS expiré ({old.EndPoint})");
             }
+            if (removed) RebuildTargets();
         }
-        if (removed) RebuildTargets();
     }
 
     private void RebuildTargets()

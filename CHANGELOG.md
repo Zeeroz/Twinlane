@@ -1,5 +1,25 @@
 # Journal des modifications
 
+## 0.1.0-preview.4
+
+Deuxième version consacrée à la stabilité. À installer sur les deux PC, avec le plugin OBS et la caméra.
+
+- **Réseau** :
+  - Un PC relié à la fois en Ethernet et en Wi-Fi (ou avec un VPN) ne fait plus changer OBS et Twinlane Camera d’adresse en plein direct, ce qui coupait l’image.
+  - Des annonces perdues en Wi-Fi ne coupent plus une vidéo qui arrive encore.
+  - Un récepteur qui se connectait au mauvais moment pouvait rester sans image.
+- **Reprise automatique** :
+  - Si Twinlane plante pendant un direct, il est relancé et le direct reprend en quelques secondes.
+  - Le démarrage automatique réessaie pendant deux minutes si l’écran n’est pas encore prêt.
+  - L’écran choisi est retrouvé même si Windows renumérote les écrans. S’il est absent, aucun autre n’est diffusé à sa place au démarrage automatique.
+- **Audio dans OBS** : le décalage d’horloge entre les deux PC est corrigé en continu et les paquets perdus sont masqués.
+- **Capture du son** : reprend après un redémarrage du service audio de Windows.
+- **Windows** : pas de mise en veille ni d’écran éteint tant qu’OBS reçoit l’image, et pas de mode efficacité quand Twinlane est derrière le jeu.
+- **Encodeurs AMD et Intel** : un pilote bloqué ne ferme plus Twinlane.
+- **Réglages** : un fichier abîmé est remplacé par la dernière copie lisible.
+- **Mise à jour** : un téléchargement figé s’arrête avec un message, et un direct lancé entre-temps n’est jamais coupé.
+- **Interface** : une erreur fermée ne revient plus deux fois par seconde.
+
 ## 0.1.0-preview.3
 
 Version consacrée à la stabilité. À installer sur les deux PC : une ancienne version reste compatible, mais sans le renvoi des paquets perdus.

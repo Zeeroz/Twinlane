@@ -179,7 +179,8 @@ public partial class App : Application
 
         string? cliCommand = ParseCliCommand(e.Args);
         bool updated = e.Args.Contains("--updated");
-        bool restarted = e.Args.Contains("--restart");
+        bool recovered = e.Args.Contains("--recover"); // relancé par le gardien après un plantage pendant un direct
+        bool restarted = recovered || e.Args.Contains("--restart");
         _mutex = new Mutex(true, MutexName, out var isFirst);
         if (!isFirst && (updated || restarted))
         {
@@ -207,10 +208,15 @@ public partial class App : Application
         }
 
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        var showEvent = _showEvent;
         var listener = new Thread(() =>
         {
-            while (_showEvent.WaitOne())
-                Dispatcher.BeginInvoke(ShowMainWindow);
+            try
+            {
+                while (showEvent.WaitOne())
+                    Dispatcher.BeginInvoke(ShowMainWindow);
+            }
+            catch (ObjectDisposedException) { /* fermeture de Twinlane */ }
         }) { IsBackground = true, Name = "Twinlane instance" };
         listener.Start();
 
@@ -228,7 +234,8 @@ public partial class App : Application
         Log.Start();
         Log.Info($"Twinlane {Updater.CurrentVersionString} démarré ({string.Join(' ', e.Args)}) ; Windows {Environment.OSVersion.Version} ; " +
                  $"{Environment.ProcessorCount} threads ; .NET {Environment.Version}");
-        Updater.CleanupOldVersion();
+        if (recovered) Log.Warn("Twinlane a été relancé après un arrêt inattendu pendant un direct");
+        System.Threading.Tasks.Task.Run(Updater.CleanupOldVersion);
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -276,9 +283,14 @@ public partial class App : Application
             role => Dispatcher.BeginInvoke(() => _window?.SetRole(role)),
             OpenSettingsFromTray,
             ExitApp);
-        Engine.StateChanged += (state, _) => Dispatcher.BeginInvoke(() => _tray?.SetLive(state == EngineState.Live, Settings.Role));
+        Engine.StateChanged += (state, _) =>
+        {
+            CrashGuard.Set(streaming: state != EngineState.Stopped);
+            Dispatcher.BeginInvoke(() => _tray?.SetLive(state == EngineState.Live, Settings.Role));
+        };
 
-        bool toTray = !updated && !restarted && cliCommand != "show"
+        // Après un plantage, Twinlane revient sans fenêtre : il ne doit pas passer devant le jeu.
+        bool toTray = recovered || !updated && !restarted && cliCommand != "show"
             && (e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized);
         if (updated) _window.ShowUpdatedNotice();
         if (!toTray) _window.Show();
@@ -288,9 +300,9 @@ public partial class App : Application
             if (Settings.Role == PcRole.Game) _window.StartStream();
             else _window.SetStreamSharing(true);
         }
-        else if (Settings.AutoStartStream && Settings.Role == PcRole.Game)
+        else if (Settings.Role == PcRole.Game && (recovered || Settings.AutoStartStream))
         {
-            _window.StartStream();
+            _window.AutoStartStream();
         }
         _tray.SetLive(Settings.Role == PcRole.Stream ? Link.IsSharing : Engine.State == EngineState.Live, Settings.Role);
     }
@@ -482,23 +494,45 @@ public partial class App : Application
 
     public void ExitApp()
     {
+        if (_exiting) return;
+        _exiting = true;
         Log.Info("Fermeture de Twinlane");
-        ApplicationThemeManager.Changed -= OnWpfUiThemeChanged;
-        SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
-        _window?.PrepareExit();
-        Engine.Stop();
-        Link.Dispose();
-        Settings.Save();
-        NdiLib.Shutdown();
-        _tray?.Dispose();
-        _tray = null;
-        _ipcCts?.Cancel();
-        _ipcCts?.Dispose();
-        _ipcCts = null;
-        _showEvent?.Dispose();
+        // Chaque étape est isolée : une erreur ne doit ni empêcher la fermeture, ni perdre les réglages.
+        Step("réglages", Settings.Save);
+        Step("thème", () =>
+        {
+            ApplicationThemeManager.Changed -= OnWpfUiThemeChanged;
+            SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+        });
+        Step("fenêtre", () => _window?.PrepareExit());
+        Step("direct", Engine.Stop);
+        Step("lien audio", () => Link.Dispose());
+        Step("NDI", NdiLib.Shutdown);
+        Step("icône", () => { _tray?.Dispose(); _tray = null; });
+        Step("commandes", () => { _ipcCts?.Cancel(); _ipcCts = null; _showEvent?.Dispose(); });
         Log.Flush();
-        _mutex?.ReleaseMutex();
-        _mutex?.Dispose();
+        Step("instance", () => { _mutex?.ReleaseMutex(); _mutex?.Dispose(); _mutex = null; });
         Shutdown();
+    }
+
+    private bool _exiting;
+
+    private static void Step(string what, Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { Log.Error($"Fermeture ({what})", ex); }
+    }
+
+    /// <summary>Arrêt ou fermeture de session Windows : OBS est prévenu tout de suite et les réglages sont enregistrés.</summary>
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (!_exiting && _window != null)
+        {
+            _exiting = true;
+            Step("réglages", Settings.Save);
+            Step("direct", Engine.Stop);
+            Log.Flush();
+        }
+        base.OnExit(e);
     }
 }

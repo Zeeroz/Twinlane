@@ -157,8 +157,11 @@ public sealed unsafe class ProcessLoopbackCapture : IWaveIn
                 _event.WaitOne(100);
                 while (_running)
                 {
-                    if (_captureClient.GetNextPacketSize(out uint packet) < 0 || packet == 0) break;
-                    int hr = _captureClient.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _);
+                    // Une erreur ici (service audio redémarré) doit arrêter la capture : le mélangeur la rouvre.
+                    int hr = _captureClient.GetNextPacketSize(out uint packet);
+                    if (hr < 0) throw new InvalidOperationException($"Capture audio interrompue (0x{hr:X8}).");
+                    if (packet == 0) break;
+                    hr = _captureClient.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _);
                     if (hr < 0) throw new InvalidOperationException($"Lecture audio impossible (0x{hr:X8}).");
                     int bytes = (int)frames * BytesPerFrame;
                     if (_buffer.Length < bytes) _buffer = new byte[bytes];

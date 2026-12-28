@@ -12,6 +12,7 @@ using Twinlane.Audio;
 using Twinlane.Capture;
 using Twinlane.Direct;
 using Twinlane.Link;
+using Twinlane.Util;
 
 namespace Twinlane.Core;
 
@@ -39,6 +40,11 @@ internal static class NetTest
                      ("Renvoi des paquets", TestResend),
                      ("Port occupé", TestPortInUse),
                      ("Pertes audio", TestAudioLoss),
+                     ("Récepteurs qui vont et viennent", TestSubscriberChurn),
+                     ("PC à plusieurs cartes réseau", TestAddress),
+                     ("Réglages abîmés", TestSettings),
+                     ("Écrans renumérotés", TestDisplays),
+                     ("Veille et relance", TestPower),
                  })
         {
             Report.AppendLine("— " + name);
@@ -167,6 +173,108 @@ internal static class NetTest
         a.Dispose();
         using var c = new DirectVideoSender(port, IPAddress.Loopback);
         Check(true, "port réutilisable aussitôt après l'arrêt");
+    }
+
+    /// <summary>Des récepteurs expirent pendant que d'autres s'abonnent : chaque nouveau doit recevoir la vidéo.</summary>
+    private static void TestSubscriberChurn()
+    {
+        int port = FreePort();
+        using var sender = new DirectVideoSender(port, IPAddress.Loopback);
+        var server = new IPEndPoint(IPAddress.Loopback, port);
+        var subscribe = Control(DirectPacketType.Subscribe);
+        Socket Join()
+        {
+            var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            s.Connect(server);
+            s.Send(subscribe);
+            return s;
+        }
+
+        var old = Enumerable.Range(0, 20).Select(_ => { Thread.Sleep(50); return Join(); }).ToList();
+        bool stop = false;
+        var readers = Enumerable.Range(0, 3).Select(_ => new Thread(() => { while (!Volatile.Read(ref stop)) _ = sender.SubscriberCount; }) { IsBackground = true }).ToList();
+        readers.ForEach(t => t.Start());
+        Thread.Sleep(3400);
+        var fresh = Enumerable.Range(0, 60).Select(_ => { Thread.Sleep(40); return Join(); }).ToList(); // pendant toute l'expiration des anciens
+        Thread.Sleep(300);
+        Volatile.Write(ref stop, true);
+
+        int count = sender.SubscriberCount;
+        sender.SendEncodedFrame(new byte[500], true, true, DirectVideoCodec.H264, 1);
+        int served = fresh.Count(s => ReceiveChunks(s, 1, out _, 50).Count == 1);
+        Check(served == fresh.Count, $"tous les nouveaux récepteurs ont la vidéo ({served}/{fresh.Count}, {count} abonnés)");
+        foreach (var s in old.Concat(fresh)) s.Dispose();
+    }
+
+    private static void TestAddress()
+    {
+        var t = DateTime.UtcNow;
+        LinkPeer From(string ip, DateTime at) => new("id", "PC", PcRole.Game, false, false, IPAddress.Parse(ip), at);
+        LinkPeer? known = null;
+        int changes = 0;
+        for (int i = 0; i < 60; i++, t = t.AddSeconds(1))
+            foreach (var ip in new[] { "192.168.1.10", "192.168.1.77" })
+            {
+                var next = LinkDiscovery.KeepAddress(known, From(ip, t));
+                if (known != null && !next.Address.Equals(known.Address)) changes++;
+                known = next;
+            }
+        Check(changes == 0 && known!.Address.ToString() == "192.168.1.10", $"adresse stable ({changes} changement(s))");
+        Check(known!.LastSeenUtc == t.AddSeconds(-1), "le PC reste vu à chaque annonce");
+        for (int i = 0; i < 6; i++, t = t.AddSeconds(1)) known = LinkDiscovery.KeepAddress(known, From("192.168.1.77", t));
+        Check(known!.Address.ToString() == "192.168.1.77", "câble débranché : passe sur l'autre carte");
+    }
+
+    private static void TestSettings()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "twinlane-nettest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "settings.json");
+            Check(AppSettings.LoadFrom(path).Fps == 60, "premier lancement : valeurs par défaut");
+            new AppSettings { Fps = 120, Role = PcRole.Stream, SystemVolume = 0.5 }.SaveTo(path);
+            var s = AppSettings.LoadFrom(path);
+            Check(s.Fps == 120 && s.Role == PcRole.Stream && s.SystemVolume == 0.5, "enregistrement puis lecture");
+            foreach (var broken in new[] { "", "{ \"Fps\": 1", new string('\0', 800), "null" })
+            {
+                File.WriteAllText(path, broken);
+                Check(AppSettings.LoadFrom(path).Fps == 120, $"fichier abîmé ({broken.Length} octets) : dernière copie reprise");
+            }
+            File.WriteAllText(path, "{\"Fps\":100000,\"Role\":42,\"DirectCodec\":99,\"SystemVolume\":1e300,\"SourceName\":null,\"CapturedApps\":null,\"DirectPort\":-5,\"TargetHeight\":-1}");
+            s = AppSettings.LoadFrom(path);
+            Check(s.Fps == 240 && s.Role == PcRole.Game && s.DirectCodec == DirectVideoCodec.H264 && s.SystemVolume == 2 &&
+                  s.SourceName == "Twinlane" && s.CapturedApps == "" && s.DirectPort == DirectProtocol.DefaultPort && s.TargetHeight == 1080,
+                "valeurs impossibles corrigées");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    private static void TestDisplays()
+    {
+        static DisplayInfo D(string dev, string name) => new(dev, name, "GPU", 1, 0, 0, 1920, 1080, false);
+        var two = new[] { D("D1", "DELL"), D("D2", "LG") };
+        Check(DisplayEnumerator.Match(two, "D2", "LG")?.DeviceName == "D2", "écran inchangé");
+        Check(DisplayEnumerator.Match(two, "D1", "LG")?.DeviceName == "D2", "écrans renumérotés : suit le moniteur");
+        Check(DisplayEnumerator.Match(two, "D1", "")?.DeviceName == "D1", "anciens réglages sans nom de moniteur");
+        Check(DisplayEnumerator.Match(two, "D1", "ACER")?.DeviceName == "D1", "moniteur remplacé");
+        Check(DisplayEnumerator.Match(two, "D3", "ACER") == null, "écran absent : aucun autre choisi à sa place");
+        Check(DisplayEnumerator.Match(new[] { D("D1", "LG"), D("D2", "LG") }, "D3", "LG") == null, "deux moniteurs identiques : pas de pari");
+    }
+
+    private static void TestPower()
+    {
+        using (var awake = new KeepAwake("test"))
+        {
+            awake.Set(true);
+            Check(awake.Active, "veille bloquée pendant un direct regardé");
+            awake.Set(false);
+            Check(!awake.Active, "veille rendue ensuite");
+        }
+        var hour = TimeSpan.FromHours(1);
+        Check(CrashGuard.IsCrash(0xC0000005, hour) && CrashGuard.IsCrash(0xE0434352, hour), "plantage reconnu");
+        Check(!CrashGuard.IsCrash(0, hour) && !CrashGuard.IsCrash(1, hour), "fermeture normale ou forcée : pas de relance");
+        Check(!CrashGuard.IsCrash(0xC0000005, TimeSpan.FromSeconds(5)), "plantage au démarrage : pas de boucle");
     }
 
     /// <summary>Envoie une sinusoïde avec des pertes et vérifie la continuité du son rendu.</summary>

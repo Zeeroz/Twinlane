@@ -1,4 +1,6 @@
 #include "mf_d3d11_decoder.hpp"
+
+#include <atomic>
 #include <dxgi.h>
 #include <mferror.h>
 #include <codecapi.h>
@@ -456,7 +458,10 @@ bool MfD3D11Decoder::ensureVideoProcessor(uint32_t inW, uint32_t inH, uint32_t o
     vpInH_ = inH;
     vpOutW_ = outW;
     vpOutH_ = outH;
-    generation_++;
+    // Compteur commun à tous les décodeurs : un nouveau décodeur ne reprend jamais un numéro déjà vu par OBS
+    // (sinon OBS garderait ouverte l'ancienne texture, donc une image figée).
+    static std::atomic<uint64_t> nextGeneration{0};
+    generation_ = ++nextGeneration;
     nextSlot_ = 0;
     return true;
 }

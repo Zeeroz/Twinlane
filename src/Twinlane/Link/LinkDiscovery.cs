@@ -14,7 +14,11 @@ using static Twinlane.Util.Loc;
 namespace Twinlane.Link;
 
 /// <summary>Un autre Twinlane vu sur le réseau local.</summary>
-public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc, bool StreamActive = false, bool WantsGameAudio = false);
+public sealed record LinkPeer(string InstanceId, string Machine, PcRole Role, bool WantsReturn, bool WantsMic, IPAddress Address, DateTime LastSeenUtc, bool StreamActive = false, bool WantsGameAudio = false)
+{
+    /// <summary>Dernière annonce reçue depuis <see cref="Address"/> (le même PC peut s'annoncer depuis plusieurs cartes).</summary>
+    public DateTime AddressSeenUtc { get; init; } = LastSeenUtc;
+}
 
 /// <summary>
 /// Découverte des PC sans configuration : chaque Twinlane annonce son rôle par diffusion UDP
@@ -30,7 +34,9 @@ internal sealed class LinkDiscovery : IDisposable
     public const int GameAudioPort = 47813;
     // Magic conservé pour compatibilité réseau avec les plugins OBS existants.
     private const string Magic = "FENIXLINK1";
-    private static readonly TimeSpan Expiry = TimeSpan.FromSeconds(4);
+    // Le Wi-Fi perd facilement plusieurs diffusions de suite : trop court, le son serait coupé pour rien.
+    private static readonly TimeSpan Expiry = TimeSpan.FromSeconds(7);
+    private static readonly TimeSpan AddressHold = TimeSpan.FromSeconds(3.5);
 
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, LinkPeer> _peers = new();
@@ -117,7 +123,6 @@ internal sealed class LinkDiscovery : IDisposable
 
                 var props = nic.GetIPProperties();
                 bool hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(g.Address));
-                bool looksVirtual = IsVirtualAdapter(nic);
 
                 foreach (var ua in props.UnicastAddresses)
                 {
@@ -126,12 +131,7 @@ internal sealed class LinkDiscovery : IDisposable
                     bool isApipa = bytes[0] == 169 && bytes[1] == 254;
                     string ip = ua.Address.ToString();
 
-                    int score = 0;
-                    if (hasGateway) score += 100;
-                    if (!looksVirtual) score += 50;
-                    if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 20;
-                    else if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 10;
-                    if (isApipa) score -= 40;
+                    int score = ScoreOf(nic, hasGateway) - (isApipa ? 40 : 0);
 
                     if (score > bestScore)
                     {
@@ -149,6 +149,16 @@ internal sealed class LinkDiscovery : IDisposable
         }
     }
 
+    private static int ScoreOf(NetworkInterface nic, bool hasGateway)
+    {
+        int score = 0;
+        if (hasGateway) score += 100;
+        if (!IsVirtualAdapter(nic)) score += 50;
+        if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 20;
+        else if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 10;
+        return score;
+    }
+
     private static bool IsVirtualAdapter(NetworkInterface nic)
     {
         string d = (nic.Description + " " + nic.Name).ToLowerInvariant();
@@ -160,18 +170,39 @@ internal sealed class LinkDiscovery : IDisposable
     }
 
     private string? _lastWrittenPeerHint;
+    private string? _hintPeerId;
 
-    private void WriteGamePeerHint(string ip, int port)
+    /// <summary>Adresse du PC de jeu pour le plugin OBS et la caméra virtuelle, quand le pare-feu leur cache les annonces.</summary>
+    private void WriteGamePeerHint(LinkPeer peer, int port)
     {
-        string content = $"{ip}:{port}";
+        // Plusieurs PC de jeu : on garde le premier, sauf s'il se tait ou si l'autre est le seul en direct.
+        if (_hintPeerId != null && _hintPeerId != peer.InstanceId && _peers.TryGetValue(_hintPeerId, out var current) &&
+            DateTime.UtcNow - current.LastSeenUtc < Expiry && (current.StreamActive || !peer.StreamActive))
+            return;
+        _hintPeerId = peer.InstanceId;
+
+        string content = $"{peer.Address}:{port}";
         if (string.Equals(content, _lastWrittenPeerHint, StringComparison.Ordinal)) return;
-        _lastWrittenPeerHint = content;
         try
         {
             System.IO.Directory.CreateDirectory(AppSettings.Folder);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(AppSettings.Folder, "game-peer.txt"), content);
+            string path = System.IO.Path.Combine(AppSettings.Folder, "game-peer.txt");
+            // Remplacement en une fois : OBS et Discord peuvent lire ce fichier à tout moment.
+            System.IO.File.WriteAllText(path + ".tmp", content);
+            System.IO.File.Move(path + ".tmp", path, overwrite: true);
+            _lastWrittenPeerHint = content;
         }
-        catch { /* ignoré */ }
+        catch { /* fichier en cours de lecture : nouvel essai à la prochaine annonce */ }
+    }
+
+    /// <summary>
+    /// Un PC avec Ethernet et Wi-Fi s'annonce depuis les deux : on garde la première adresse tant qu'elle répond,
+    /// sinon le son changerait de route à chaque annonce.
+    /// </summary>
+    internal static LinkPeer KeepAddress(LinkPeer? known, LinkPeer fresh)
+    {
+        if (known == null || known.Address.Equals(fresh.Address) || fresh.LastSeenUtc - known.AddressSeenUtc >= AddressHold) return fresh;
+        return fresh with { Address = known.Address, AddressSeenUtc = known.AddressSeenUtc };
     }
 
     private void Listen()
@@ -197,7 +228,9 @@ internal sealed class LinkDiscovery : IDisposable
                     from.Address, DateTime.UtcNow,
                     parts.Length > 6 && parts[6] == "1",
                     parts.Length > 9 && parts[9] == "1");
-                if (!_peers.ContainsKey(peer.InstanceId))
+                _peers.TryGetValue(peer.InstanceId, out var known);
+                peer = KeepAddress(known, peer);
+                if (known == null)
                 {
                     // Chaque redémarrage de Twinlane change d'identifiant : on oublie les anciens.
                     foreach (var old in _peers.Values.Where(p => DateTime.UtcNow - p.LastSeenUtc > TimeSpan.FromMinutes(1)).ToList())
@@ -209,7 +242,7 @@ internal sealed class LinkDiscovery : IDisposable
                 {
                     int port = parts.Length > 8 && int.TryParse(parts[8], out int p) && p is > 0 and < 65536
                         ? p : Direct.DirectProtocol.DefaultPort;
-                    WriteGamePeerHint(from.Address.ToString(), port);
+                    WriteGamePeerHint(peer, port);
                 }
             }
             catch when (!_running) { return; }
@@ -260,6 +293,13 @@ internal sealed class LinkDiscovery : IDisposable
                             try { s.Client.Send(msg, msg.Length, limitedBroadcast); } catch { }
                         }
                     }
+
+                    // Aussi en direct aux PC déjà connus : les diffusions passent mal en Wi-Fi.
+                    foreach (var p in _peers.Values)
+                    {
+                        if (DateTime.UtcNow - p.LastSeenUtc > TimeSpan.FromSeconds(30) || IPAddress.IsLoopback(p.Address)) continue;
+                        try { _loopTx.Send(msg, msg.Length, new IPEndPoint(p.Address, BeaconPort)); } catch { }
+                    }
                 }
                 catch { /* ignoré */ }
                 for (int i = 0; i < 10 && _running; i++) Thread.Sleep(100);
@@ -302,26 +342,33 @@ internal sealed class LinkDiscovery : IDisposable
                 // Interface transitoire ou indisponible.
             }
         }
+
+        // La meilleure carte s'annonce en premier : c'est son adresse que l'autre PC retient.
+        current.Sort((a, b) => active.IndexOf((a.LocalIp, a.SubnetBroadcast)).CompareTo(active.IndexOf((b.LocalIp, b.SubnetBroadcast))));
     }
 
     private static List<(IPAddress LocalIp, IPAddress SubnetBroadcast)> ActiveIpv4Interfaces()
     {
-        var list = new List<(IPAddress, IPAddress)>();
+        var list = new List<(IPAddress LocalIp, IPAddress Broadcast, int Score)>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                 continue;
-            foreach (var ua in nic.GetIPProperties().UnicastAddresses)
+            IPInterfaceProperties props;
+            try { props = nic.GetIPProperties(); }
+            catch (NetworkInformationException) { continue; } // carte retirée à l'instant
+            bool hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(g.Address));
+            foreach (var ua in props.UnicastAddresses)
             {
                 if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
                 var ip = ua.Address.GetAddressBytes();
                 var mask = ua.IPv4Mask.GetAddressBytes();
                 var bc = new byte[4];
                 for (int i = 0; i < 4; i++) bc[i] = (byte)(ip[i] | ~mask[i]);
-                list.Add((ua.Address, new IPAddress(bc)));
+                list.Add((ua.Address, new IPAddress(bc), ScoreOf(nic, hasGateway)));
             }
         }
-        return list;
+        return list.OrderByDescending(x => x.Score).Select(x => (x.LocalIp, x.Broadcast)).ToList();
     }
 
     public void Dispose()

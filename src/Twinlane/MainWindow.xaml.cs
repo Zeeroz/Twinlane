@@ -69,6 +69,10 @@ public partial class MainWindow : FluentWindow
 
     private List<DisplayInfo> _displays = new();
     private DisplayInfo? _selectedDisplay;
+    private bool _chosenDisplayMissing;
+    private DispatcherTimer? _autoStartTimer;
+    private readonly DispatcherTimer _saveTimer;
+    private string? _engineErrorShown, _audioErrorShown, _lastLoggedError;
     private readonly List<(DisplayInfo Display, RadioButton Radio, Border NumBox, TextBlock NumText)> _displayTiles = new();
     private readonly List<(int Fps, RadioButton Radio)> _fpsButtons = new();
 
@@ -148,6 +152,17 @@ public partial class MainWindow : FluentWindow
             if (_s.CheckUpdates) await CheckForUpdateAsync(manual: false);
         };
         _updateTimer.Start();
+
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); _s.Save(); };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    /// <summary>Un curseur envoie des dizaines de valeurs par seconde : une seule écriture quand il s'arrête.</summary>
+    private void SaveSoon()
+    {
+        _saveTimer.Stop();
+        _saveTimer.Start();
     }
 
     public void ForceOpaquePreviewBackground(bool opaque)
@@ -313,7 +328,7 @@ public partial class MainWindow : FluentWindow
             UpdateMessageText.Text = m;
             UpdateStatusText.Text = m;
         });
-        try { await Updater.DownloadAndApplyAsync(_update, progress, () => ((App)Application.Current).ExitApp()); }
+        try { await Updater.DownloadAndApplyAsync(_update, progress, () => _engine.IsRunning, () => ((App)Application.Current).ExitApp()); }
         catch (Exception ex)
         {
             Log.Error("Mise à jour échouée", ex);
@@ -363,14 +378,31 @@ public partial class MainWindow : FluentWindow
     private void LoadDisplays()
     {
         try { _displays = DisplayEnumerator.Enumerate(); }
-        catch (Exception ex) { _displays = new List<DisplayInfo>(); ShowError(ex.Message); }
+        catch (Exception ex) { _displays = new List<DisplayInfo>(); Log.Warn("Liste des écrans illisible : " + ex.Message); }
 
-        _selectedDisplay = _displays.FirstOrDefault(d => d.DeviceName == _s.DisplayDeviceName)
+        var chosen = DisplayEnumerator.Match(_displays, _s.DisplayDeviceName, _s.DisplayFriendlyName);
+        _chosenDisplayMissing = chosen == null && !string.IsNullOrEmpty(_s.DisplayDeviceName);
+        if (chosen != null)
+        {
+            _s.DisplayDeviceName = chosen.DeviceName;
+            _s.DisplayFriendlyName = chosen.FriendlyName;
+        }
+        _selectedDisplay = chosen
                         ?? _displays.FirstOrDefault(d => d.IsPrimary)
                         ?? _displays.FirstOrDefault();
 
         BuildDisplayTiles();
     }
+
+    /// <summary>Écran branché, débranché ou réorganisé : la liste suit, sauf pendant un direct (le moteur s'en charge).</summary>
+    private void RefreshDisplays()
+    {
+        if (_engine.IsRunning || _exiting) return;
+        LoadDisplays();
+        UpdateUiState();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(RefreshDisplays);
 
     private void BuildDisplayTiles()
     {
@@ -469,6 +501,8 @@ public partial class MainWindow : FluentWindow
         UpdateDisplayTileVisuals();
         if (_loading) return;
         _s.DisplayDeviceName = d.DeviceName;
+        _s.DisplayFriendlyName = d.FriendlyName;
+        _chosenDisplayMissing = false;
         _s.Save();
         UpdateUiState();
     }
@@ -789,10 +823,51 @@ public partial class MainWindow : FluentWindow
         UpdateUiState();
     }
 
+    /// <summary>
+    /// Direct lancé sans l'utilisateur (démarrage de Windows, reprise après un plantage) : l'écran ou la carte graphique
+    /// peuvent ne pas être prêts, on réessaie donc pendant deux minutes.
+    /// </summary>
+    public void AutoStartStream()
+    {
+        int left = 24;
+        bool Attempt()
+        {
+            RefreshDisplays();
+            // Écran choisi absent : ne jamais diffuser un autre écran sans que l'utilisateur l'ait décidé.
+            if (!_chosenDisplayMissing) StartStream();
+            if (_engine.IsRunning) return true;
+            if (--left > 0) return false;
+            if (_chosenDisplayMissing)
+                ShowError(T("L'écran choisi est introuvable : le direct n'a pas démarré.", "The chosen display was not found: the stream did not start."));
+            return true;
+        }
+        if (Attempt()) return;
+        Log.Info("Démarrage automatique : nouvelle tentative toutes les 5 s");
+        _autoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _autoStartTimer.Tick += (_, _) => { if (_exiting || _s.Role != PcRole.Game || Attempt()) CancelAutoStart(); };
+        _autoStartTimer.Start();
+    }
+
+    private void CancelAutoStart()
+    {
+        _autoStartTimer?.Stop();
+        _autoStartTimer = null;
+    }
+
     public void StartStream()
     {
         if (_engine.IsRunning) return;
         HideError();
+        _engineErrorShown = null;
+        var shown = _selectedDisplay;
+        LoadDisplays();
+        if (_chosenDisplayMissing && shown != null && shown.DeviceName != _selectedDisplay?.DeviceName)
+        {
+            // La sélection vient de changer sous les yeux de l'utilisateur : à lui de confirmer.
+            ShowError(T("L'écran choisi n'est plus branché. Vérifie la sélection puis relance le direct.", "The chosen display is no longer connected. Check the selection, then start again."));
+            UpdateUiState();
+            return;
+        }
         if (_selectedDisplay == null)
         {
             ShowError(T("Aucun écran sélectionné.", "No display selected."));
@@ -815,7 +890,9 @@ public partial class MainWindow : FluentWindow
 
     public void StopStream()
     {
+        CancelAutoStart();
         _engine.Stop();
+        ShowAudioError(null);
         UpdateUiState();
     }
 
@@ -995,8 +1072,16 @@ public partial class MainWindow : FluentWindow
         SetBrushKey(StatusDot, System.Windows.Shapes.Shape.FillProperty, live ? "LiveGreen" : "DisabledText");
         StatusDotHalo.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
 
-        if (_engine.State == EngineState.Error && _engine.StatusMessage != null) ShowError(_engine.StatusMessage);
-        else if (live) HideError();
+        // Une erreur n'est affichée qu'une fois : l'utilisateur peut la fermer sans qu'elle revienne deux fois par seconde.
+        if (_engine.State == EngineState.Error && _engine.StatusMessage is { } engineError)
+        {
+            if (engineError != _engineErrorShown) ShowError(_engineErrorShown = engineError);
+        }
+        else if (live && _engineErrorShown != null)
+        {
+            if (ErrorMessageText.Text == _engineErrorShown) HideError();
+            _engineErrorShown = null;
+        }
 
         var disp = _selectedDisplay ?? _displays.FirstOrDefault();
         int dispIndex = disp?.Index ?? 1;
@@ -1274,8 +1359,15 @@ public partial class MainWindow : FluentWindow
 
         UpdateUiState();
 
-        var audioErr = _engine.AudioError;
-        if (audioErr != null && ErrorBar.Visibility != Visibility.Visible) ShowError(audioErr);
+        ShowAudioError(_engine.AudioError);
+    }
+
+    private void ShowAudioError(string? error)
+    {
+        if (error == _audioErrorShown) return;
+        if (error != null) ShowError(error);
+        else if (ErrorMessageText.Text == _audioErrorShown) HideError();
+        _audioErrorShown = error;
     }
 
     private static string VolumeLabel(double v, bool enabled) =>
@@ -1388,7 +1480,7 @@ public partial class MainWindow : FluentWindow
         _s.SystemVolume = Math.Round(SystemVolume.Value, 2);
         _s.MicrophoneVolume = Math.Round(MicVolume.Value, 2);
         _engine.SetVolumes(_s.SystemVolume, _s.MicrophoneVolume);
-        _s.Save();
+        SaveSoon();
     }
 
     private void LinkVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1400,7 +1492,7 @@ public partial class MainWindow : FluentWindow
         _s.ShareVolume = Math.Round(ShareVolume.Value, 2);
         _s.MicLinkVolume = Math.Round(MicLinkVolume.Value, 2);
         _link.SetVolumes(_s.ReturnVolume, _s.ShareVolume, _s.MicLinkVolume);
-        _s.Save();
+        SaveSoon();
     }
 
     private void UpdateVolumeTexts()
@@ -1656,7 +1748,8 @@ public partial class MainWindow : FluentWindow
 
     internal void ShowError(string message)
     {
-        Log.Warn("Affiché à l'utilisateur : " + message);
+        if (message != _lastLoggedError) Log.Warn("Affiché à l'utilisateur : " + message);
+        _lastLoggedError = message;
         ErrorMessageText.Text = message;
         ErrorBar.Visibility = Visibility.Visible;
     }
@@ -1668,6 +1761,9 @@ public partial class MainWindow : FluentWindow
     public void PrepareExit()
     {
         _exiting = true;
+        CancelAutoStart();
+        _saveTimer.Stop();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         StopPulseStoryboard();
         _uiTimer.Stop();
         _updateTimer.Stop();

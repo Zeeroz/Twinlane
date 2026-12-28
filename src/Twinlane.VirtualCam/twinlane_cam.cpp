@@ -8,6 +8,7 @@
 
 #include "../Twinlane.ObsPlugin/fl_protocol.hpp"
 #include "../Twinlane.ObsPlugin/frame_assembler.hpp"
+#include "../Twinlane.ObsPlugin/peer_address.hpp"
 #include "nv12_decoder.hpp"
 
 #include <algorithm>
@@ -442,7 +443,9 @@ void writeNv12ToSample(const uint8_t *srcNv12, uint32_t sw, uint32_t sh,
 // ---------------------------------------------------------------------------
 
 struct DiscoveredGamePc {
+    std::string id;
     std::string ip;
+    twinlane::StickyAddress address; // le même PC peut s'annoncer depuis plusieurs cartes réseau
     int port = twinlane::kFlDefaultPort;
     bool streamActive = false;
     std::chrono::steady_clock::time_point lastSeen;
@@ -474,6 +477,7 @@ public:
     bool copyLatestFrame(std::vector<uint8_t> &outNv12, uint32_t &outW, uint32_t &outH, uint64_t &outSeq) {
         std::lock_guard<std::mutex> lk(frameMu_);
         if (!live_ || nv12_.empty() || width_ == 0 || height_ == 0) return false;
+        if (outSeq == seq_ && !outNv12.empty()) return true; // déjà copiée
         outNv12 = nv12_;
         outW = width_;
         outH = height_;
@@ -543,7 +547,7 @@ private:
             inet_ntop(AF_INET, &from.sin_addr, ipStr, sizeof(ipStr));
 
             DiscoveredGamePc p;
-            p.ip = ipStr;
+            p.id = parts[1];
             p.streamActive = parts.size() > 6 && parts[6] == "1";
             if (parts.size() > 8) {
                 int port = std::atoi(parts[8].c_str());
@@ -552,12 +556,15 @@ private:
             p.lastSeen = std::chrono::steady_clock::now();
 
             std::lock_guard<std::mutex> lk(peerMu_);
-            bool replace = true;
-            if (!peer_.ip.empty() && peer_.streamActive && !p.streamActive &&
-                std::chrono::duration_cast<std::chrono::seconds>(p.lastSeen - peer_.lastSeen).count() < 5) {
-                replace = false;
-            }
-            if (replace) peer_ = std::move(p);
+            const bool samePc = p.id == peer_.id;
+            // Plusieurs PC de jeu : on garde celui déjà choisi, sauf s'il se tait ou si l'autre est le seul en direct.
+            const bool keepCurrent = !peer_.ip.empty() && !samePc && (peer_.streamActive || !p.streamActive) &&
+                                     p.lastSeen - peer_.lastSeen < std::chrono::seconds(5);
+            if (keepCurrent) continue;
+            if (samePc) p.address = peer_.address;
+            p.address.update(ipStr, p.lastSeen);
+            p.ip = p.address.ip;
+            peer_ = std::move(p);
         }
 
         SOCKET cur = discSock_.exchange(INVALID_SOCKET);
@@ -728,7 +735,10 @@ private:
                 lastSub = now;
                 sockaddr_in nextAddr{};
                 std::string targetSrc;
-                if (pickTarget(nextAddr, targetSrc)) {
+                // Tant que la vidéo arrive, on ne change pas de cible (annonces perdues ou venant d'une autre carte réseau).
+                if (wasLive && hasTarget && now - lastRx < std::chrono::milliseconds(1500)) {
+                    sendControl(s, targetAddr, twinlane::FlPacketType::Subscribe);
+                } else if (pickTarget(nextAddr, targetSrc)) {
                     bool changed = !hasTarget ||
                                    nextAddr.sin_addr.s_addr != targetAddr.sin_addr.s_addr ||
                                    nextAddr.sin_port != targetAddr.sin_port;
@@ -1011,6 +1021,7 @@ public:
 
 private:
     void deliveryLoop();
+    void deliverFrames(REFERENCE_TIME &curPts);
 
     TwinlaneCamFilter *filter_;
     std::mutex mu_;
@@ -1448,13 +1459,36 @@ void TwinlaneCamPin::stopStreaming() {
     if (deliveryThread_.joinable()) deliveryThread_.join();
 }
 
+/// Ce thread vit dans Discord ou un navigateur : une exception y fermerait l'application hôte.
 void TwinlaneCamPin::deliveryLoop() {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    REFERENCE_TIME curPts = 0; // conservé en cas de reprise : les temps ne reviennent jamais en arrière
+    while (streaming_.load()) {
+        try {
+            deliverFrames(curPts);
+        } catch (const std::exception &ex) {
+            camLog("delivery thread error: %s", ex.what());
+        } catch (...) {
+            camLog("delivery thread error");
+        }
+        for (int i = 0; i < 10 && streaming_.load(); ++i) Sleep(50);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
 
+void TwinlaneCamPin::deliverFrames(REFERENCE_TIME &curPts) {
     VideoMode mode{};
     bool bottomUp = false;
-    IMemInputPin *memIn = nullptr;
-    IMemAllocator *alloc = nullptr;
+    struct Refs {
+        IMemInputPin *memIn = nullptr;
+        IMemAllocator *alloc = nullptr;
+        ~Refs() {
+            if (memIn) memIn->Release();
+            if (alloc) alloc->Release();
+        }
+    } refs;
+    IMemInputPin *&memIn = refs.memIn;
+    IMemAllocator *&alloc = refs.alloc;
     {
         std::lock_guard<std::mutex> lk(mu_);
         mode = mode_;
@@ -1464,12 +1498,7 @@ void TwinlaneCamPin::deliveryLoop() {
         if (memIn) memIn->AddRef();
         if (alloc) alloc->AddRef();
     }
-    if (!memIn || !alloc) {
-        if (memIn) memIn->Release();
-        if (alloc) alloc->Release();
-        CoUninitialize();
-        return;
-    }
+    if (!memIn || !alloc) return;
 
     std::vector<uint8_t> offlineNv12;
     buildOfflineCardNv12(mode.width, mode.height, offlineNv12);
@@ -1479,7 +1508,6 @@ void TwinlaneCamPin::deliveryLoop() {
     uint64_t liveSeq = 0;
     uint32_t sampleBytes = frameByteSize(mode.width, mode.height, mode.fmt);
     REFERENCE_TIME frameDur = 10000000LL / std::max(15u, mode.fps);
-    REFERENCE_TIME curPts = 0;
 
     auto nextTick = std::chrono::steady_clock::now();
 
@@ -1492,8 +1520,9 @@ void TwinlaneCamPin::deliveryLoop() {
         }
 
         BYTE *dst = nullptr;
+        bool hasLive = false;
         if (SUCCEEDED(sample->GetPointer(&dst)) && dst && sample->GetSize() >= static_cast<long>(sampleBytes)) {
-            bool hasLive = receiver_.copyLatestFrame(liveNv12, liveW, liveH, liveSeq);
+            hasLive = receiver_.copyLatestFrame(liveNv12, liveW, liveH, liveSeq);
             if (hasLive) {
                 writeNv12ToSample(liveNv12.data(), liveW, liveH, dst, mode.width, mode.height, mode.fmt, bottomUp);
             } else {
@@ -1518,7 +1547,7 @@ void TwinlaneCamPin::deliveryLoop() {
         }
 
         // Cadence normale (fps négocié en direct, 15 fps hors ligne pour garder 0 % CPU).
-        auto stepUs = receiver_.copyLatestFrame(liveNv12, liveW, liveH, liveSeq)
+        auto stepUs = hasLive
                           ? (1000000LL / std::max(15u, mode.fps))
                           : (1000000LL / 15LL);
         nextTick += std::chrono::microseconds(stepUs);
@@ -1529,10 +1558,6 @@ void TwinlaneCamPin::deliveryLoop() {
             nextTick = now;
         }
     }
-
-    memIn->Release();
-    alloc->Release();
-    CoUninitialize();
 }
 
 // ---------------------------------------------------------------------------

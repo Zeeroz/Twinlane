@@ -5,8 +5,10 @@
 
 #include "obs_api.hpp"
 #include "fl_protocol.hpp"
+#include "audio_smoother.hpp"
 #include "frame_assembler.hpp"
 #include "mf_d3d11_decoder.hpp"
+#include "peer_address.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -148,6 +150,7 @@ struct DiscoveredPeer {
     std::string machine;
     std::string sourceName;
     std::string ip;
+    StickyAddress address; // le même PC peut s'annoncer depuis plusieurs cartes réseau
     int port = kFlDefaultPort;
     bool streamActive = false;
     std::chrono::steady_clock::time_point lastSeen;
@@ -272,7 +275,6 @@ private:
             DiscoveredPeer peer;
             peer.instanceId = parts[1];
             peer.machine = parts[3];
-            peer.ip = ipStr;
             peer.streamActive = parts.size() > 6 && parts[6] == "1";
             peer.sourceName = (parts.size() > 7 && !parts[7].empty()) ? parts[7] : "Twinlane";
             if (parts.size() > 8) {
@@ -282,6 +284,10 @@ private:
             peer.lastSeen = std::chrono::steady_clock::now();
 
             std::lock_guard<std::mutex> lk(mu_);
+            const auto known = peers_.find(peer.instanceId);
+            if (known != peers_.end()) peer.address = known->second.address;
+            peer.address.update(ipStr, peer.lastSeen);
+            peer.ip = peer.address.ip;
             peers_[peer.instanceId] = std::move(peer);
         }
 
@@ -467,6 +473,11 @@ private:
                         break;
                     }
                 }
+                // Même PC, mais son adresse a changé depuis le réglage (box redémarrée, câble au lieu du Wi-Fi).
+                const std::string machine = choice.substr(0, choice.rfind('@'));
+                for (size_t i = 0; !picked && i < peers.size(); ++i) {
+                    if (peers[i].machine == machine || peers[i].instanceId == "twinlane-hint") picked = &peers[i];
+                }
             }
             if (!picked) return false;
             ip = picked->ip;
@@ -578,9 +589,8 @@ private:
         auto telWindowStart = std::chrono::steady_clock::now();
         uint64_t fpsFrames = 0;
         uint32_t pingSeq = 0;
-        uint64_t nextAudioTsNs = 0;
-        uint32_t lastAudioSeq = 0;
-        bool hasAudioSeq = false;
+        AudioSmoother smoother;
+        uint64_t audioResyncsSeen = 0;
         auto lastVideoRx = std::chrono::steady_clock::time_point{};
 
         // Compteurs de télémétrie profonde (fenêtre de 10 s dans le journal OBS)
@@ -618,8 +628,7 @@ private:
             assembler.reset();
             decodeFailures = emptyDecodes = 0;
             hasSrc = false;
-            nextAudioTsNs = 0;
-            hasAudioSeq = false;
+            smoother.reset();
             decoder.reset();
         };
 
@@ -708,8 +717,7 @@ private:
         auto processVideo = [&](std::chrono::steady_clock::time_point t) {
             if (assembler.consumeSessionChange()) {
                 g_obs.blog(OBS_LOG_INFO, "[twinlane-obs] Nouvelle session détectée : reprise immédiate.");
-                nextAudioTsNs = 0;
-                hasAudioSeq = false;
+                smoother.reset();
                 decodeFailures = emptyDecodes = 0;
                 decoder.reset();
                 telReconnects++;
@@ -743,12 +751,19 @@ private:
             // Abonnement toutes les 500 ms hors ligne (reprise quasi instantanée dès que le PC de jeu relance),
             // ou toutes les 1000 ms une fois connecté.
             int subPeriodMs = wasLive ? 1000 : 500;
-            if (configDirty.exchange(false) ||
+            const bool reconfigured = configDirty.exchange(false);
+            if (reconfigured ||
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSub).count() >= subPeriodMs) {
                 lastSub = now;
                 sockaddr_in nextAddr{};
                 std::string nextLabel;
-                if (resolveTarget(nextAddr, nextLabel)) {
+                // Tant que la vidéo arrive, on ne change pas de cible : les annonces peuvent se perdre (Wi-Fi)
+                // ou venir d'une autre carte réseau sans que le flux soit en cause.
+                const bool receiving = wasLive && hasTarget && !reconfigured &&
+                                       std::chrono::duration_cast<std::chrono::milliseconds>(now - lastVideoRx).count() < 1500;
+                if (receiving) {
+                    sendControl(s, targetAddr, FlPacketType::Subscribe);
+                } else if (resolveTarget(nextAddr, nextLabel)) {
                     bool changed = !hasTarget ||
                                    nextAddr.sin_addr.s_addr != targetAddr.sin_addr.s_addr ||
                                    nextAddr.sin_port != targetAddr.sin_port;
@@ -902,34 +917,21 @@ private:
                     wantAudio = audioEnabled;
                 }
                 if (wantAudio && source && hdr.chunkIdx > 0 && payloadLen >= static_cast<size_t>(hdr.chunkIdx) * 4) {
-                    uint64_t nowNs = g_obs.os_gettime_ns();
-                    uint64_t blockNs = static_cast<uint64_t>(hdr.chunkIdx) * 1000000000ULL / 48000ULL;
-                    // Paquets audio perdus : on garde leur place dans le temps ; paquets en double ou en retard : ignorés.
-                    if (hasAudioSeq) {
-                        const int32_t gap = static_cast<int32_t>(hdr.frameId - lastAudioSeq);
-                        if (gap <= 0 && gap > -50) continue;
-                        if (gap > 1 && gap <= 8 && nextAudioTsNs != 0) nextAudioTsNs += blockNs * static_cast<uint64_t>(gap - 1);
-                    }
-                    lastAudioSeq = hdr.frameId;
-                    hasAudioSeq = true;
-                    // Horloge audio monotone lissée : évite les micro-craquements dus à la gigue UDP,
-                    // tout en se recalant si l'écart dépasse 40 ms.
-                    if (nextAudioTsNs == 0) {
-                        nextAudioTsNs = nowNs;
-                    } else if ((nowNs > nextAudioTsNs && nowNs - nextAudioTsNs > 40000000ULL) ||
-                               (nextAudioTsNs > nowNs && nextAudioTsNs - nowNs > 40000000ULL)) {
-                        nextAudioTsNs = nowNs;
-                        telAudioResyncs++;
-                    }
-                    obs_source_audio audio{};
-                    audio.data[0] = payload;
-                    audio.frames = hdr.chunkIdx;
-                    audio.speakers = SPEAKERS_STEREO;
-                    audio.format = AUDIO_FORMAT_16BIT;
-                    audio.samples_per_sec = 48000;
-                    audio.timestamp = nextAudioTsNs;
-                    nextAudioTsNs += blockNs;
-                    g_obs.obs_source_output_audio(source, &audio);
+                    smoother.push(hdr.frameId, payload, hdr.chunkIdx, g_obs.os_gettime_ns(),
+                                  [&](const int16_t *pcm, uint32_t frames, uint64_t tsNs) {
+                                      obs_source_audio audio{};
+                                      audio.data[0] = reinterpret_cast<const uint8_t *>(pcm);
+                                      audio.frames = frames;
+                                      audio.speakers = SPEAKERS_STEREO;
+                                      audio.format = AUDIO_FORMAT_16BIT;
+                                      audio.samples_per_sec = 48000;
+                                      audio.timestamp = tsNs;
+                                      g_obs.obs_source_output_audio(source, &audio);
+                                  });
+                    telAudioResyncs += smoother.resyncs() - audioResyncsSeen;
+                    audioResyncsSeen = smoother.resyncs();
+                } else if (!wantAudio) {
+                    smoother.reset();
                 }
                 continue;
             }

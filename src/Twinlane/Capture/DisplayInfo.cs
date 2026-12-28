@@ -47,6 +47,24 @@ public sealed record DisplayInfo(
 
 public static class DisplayEnumerator
 {
+    /// <summary>
+    /// Retrouve l'écran choisi. Windows renumérote parfois les écrans (pilote mis à jour, écran éteint puis rallumé) :
+    /// le nom du moniteur départage. Null si l'écran n'est plus là.
+    /// </summary>
+    public static DisplayInfo? Match(IReadOnlyList<DisplayInfo> displays, string deviceName, string friendlyName)
+    {
+        DisplayInfo? byDevice = null, byName = null;
+        int sameName = 0;
+        bool named = !string.IsNullOrWhiteSpace(friendlyName) && friendlyName is not ("Moniteur" or "Monitor");
+        foreach (var d in displays)
+        {
+            if (string.Equals(d.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase)) byDevice = d;
+            if (named && string.Equals(d.FriendlyName, friendlyName, StringComparison.Ordinal)) { byName = d; sameName++; }
+        }
+        if (byDevice != null && (!named || byDevice.FriendlyName == friendlyName)) return byDevice;
+        return sameName == 1 ? byName : byDevice;
+    }
+
     public static List<DisplayInfo> Enumerate()
     {
         var result = new List<DisplayInfo>();

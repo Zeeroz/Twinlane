@@ -87,6 +87,7 @@ public sealed class StreamEngine : IDisposable
         {
             using var p = Process.GetCurrentProcess();
             p.PriorityClass = low ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
+            ProcessTuning.DisableThrottling();
         }
         catch { /* ignoré */ }
     }
@@ -181,6 +182,18 @@ public sealed class StreamEngine : IDisposable
         }, TaskScheduler.Default);
     }
 
+    /// <summary>Après une coupure : l'écran a pu changer de numéro.</summary>
+    private void RelocateDisplay()
+    {
+        try
+        {
+            if (_display is not { } old || DisplayEnumerator.Match(DisplayEnumerator.Enumerate(), old.DeviceName, old.FriendlyName) is not { } found) return;
+            if (found.DeviceName != old.DeviceName) Log.Info($"Écran « {old.FriendlyName} » : {old.DeviceName} → {found.DeviceName}");
+            _display = found;
+        }
+        catch (Exception ex) { Log.WarnThrottled("relocate", "Liste des écrans illisible : " + ex.Message, TimeSpan.FromMinutes(1)); }
+    }
+
     private bool Alive(int epoch) => _running && _epoch == epoch;
 
     public void SetVolumes(double system, double mic) => _audio?.SetVolumes((float)system, (float)mic);
@@ -208,6 +221,7 @@ public sealed class StreamEngine : IDisposable
         var statGate = new object();
         using var mmcss = _gamePriority ? null : MmcssScope.Enter("Capture");
         using var timer = new PrecisionTimer();
+        using var awake = new KeepAwake(T("Diffusion en cours vers le PC de stream", "Streaming to the streaming PC"));
         GpuDisplayCapturer? cap = null;
         IGpuVideoEncoder? enc = null;
         var sw = Stopwatch.StartNew();
@@ -257,6 +271,7 @@ public sealed class StreamEngine : IDisposable
                     if (cap == null || enc == null)
                     {
                         DisposeDirect(ref cap, ref enc);
+                        if (failures > 0) RelocateDisplay();
                         cap = new GpuDisplayCapturer(_display!, _targetHeight, _showCursor, _gamePriority);
                         GpuPriority = cap.GpuPriority;
                         OutputWidth = cap.OutputWidth;
@@ -358,7 +373,9 @@ public sealed class StreamEngine : IDisposable
                     }
 
                     // Veille complète quand aucun OBS n'est abonné : 0 % GPU / 0 % CPU.
-                    if (!sender.HasSubscribers)
+                    bool watched = sender.HasSubscribers;
+                    awake.Set(watched);
+                    if (!watched)
                     {
                         Interlocked.Exchange(ref pendingFrames, 0);
                         Thread.Sleep(50);
@@ -462,6 +479,7 @@ public sealed class StreamEngine : IDisposable
                 catch (Exception ex)
                 {
                     DisposeDirect(ref cap, ref enc);
+                    failures++;
                     Log.Error("Erreur vidéo Direct GPU", ex);
                     SetState(EngineState.Error, ex.Message, epoch);
                     Thread.Sleep(2000);
@@ -491,6 +509,8 @@ public sealed class StreamEngine : IDisposable
         var sender = _sender!;
         using var mmcss = _gamePriority ? null : MmcssScope.Enter("Capture");
         using var timer = new PrecisionTimer();
+        using var awake = new KeepAwake(T("Diffusion en cours vers le PC de stream", "Streaming to the streaming PC"));
+        long nextAwake = 0;
         DisplayCapturer? cap = null;
         var sw = Stopwatch.StartNew();
         double period = (double)Stopwatch.Frequency / _fps;
@@ -505,8 +525,14 @@ public sealed class StreamEngine : IDisposable
             {
                 try
                 {
+                    if (sw.ElapsedTicks >= nextAwake)
+                    {
+                        nextAwake = sw.ElapsedTicks + Stopwatch.Frequency * 2;
+                        awake.Set(Connections > 0);
+                    }
                     if (cap == null)
                     {
+                        if (failures > 0) RelocateDisplay();
                         cap = new DisplayCapturer(_display!, _targetHeight, _showCursor, _gamePriority, _lowLatencyCapture);
                         GpuPriority = cap.GpuPriority;
                         OutputWidth = cap.OutputWidth;
@@ -572,6 +598,7 @@ public sealed class StreamEngine : IDisposable
                 catch (Exception ex)
                 {
                     DisposeCapturer(ref cap, sender);
+                    failures++;
                     Log.Error("Erreur vidéo NDI", ex);
                     SetState(EngineState.Error, ex.Message, epoch);
                     Thread.Sleep(2000);

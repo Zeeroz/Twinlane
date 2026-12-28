@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
 using Twinlane.Direct;
+using Twinlane.Util;
 
 namespace Twinlane.Core;
 
@@ -21,6 +22,8 @@ public sealed class AppSettings
     public bool LowLatencyCapture { get; set; } = true;
 
     public string DisplayDeviceName { get; set; } = "";
+    /// <summary>Nom du moniteur choisi, pour le retrouver si Windows renumérote les écrans.</summary>
+    public string DisplayFriendlyName { get; set; } = "";
     /// <summary>Hauteur cible (0 = native).</summary>
     public int TargetHeight { get; set; } = 1080;
     public int Fps { get; set; } = 60;
@@ -116,30 +119,90 @@ public sealed class AppSettings
     public static AppSettings Load()
     {
         MigrateLegacyIfNeeded();
+        return LoadFrom(FilePath);
+    }
+
+    /// <summary>Lit les réglages ; si le fichier est abîmé (coupure de courant), reprend la dernière copie lisible.</summary>
+    internal static AppSettings LoadFrom(string path)
+    {
+        if (TryRead(path) is { } main)
+        {
+            // Copie faite uniquement depuis un fichier lisible : elle ne peut pas être abîmée à son tour.
+            try { File.Copy(path, path + ".bak", overwrite: true); } catch { /* non bloquant */ }
+            return main;
+        }
+        if (TryRead(path + ".bak") is { } backup)
+        {
+            Log.Warn("Réglages illisibles : reprise de la dernière copie");
+            return backup;
+        }
+        return new AppSettings();
+    }
+
+    private static AppSettings? TryRead(string path)
+    {
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
-                if (string.Equals(loaded.SourceName, "FenixLink", StringComparison.OrdinalIgnoreCase))
-                    loaded.SourceName = "Twinlane";
-                return loaded;
-            }
+            if (!File.Exists(path)) return null;
+            var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
+            s?.Sanitize();
+            return s;
         }
-        catch { /* fichier corrompu : valeurs par défaut */ }
-        return new AppSettings();
+        catch (Exception ex)
+        {
+            Log.Warn($"Réglages : {Path.GetFileName(path)} illisible ({ex.Message})");
+            return null;
+        }
+    }
+
+    /// <summary>Ramène les valeurs impossibles (fichier modifié à la main, ancienne version) à quelque chose d'utilisable.</summary>
+    private void Sanitize()
+    {
+        static double Volume(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 2) : 1.0;
+        var d = new AppSettings();
+
+        if (!Enum.IsDefined(Transport)) Transport = d.Transport;
+        if (!Enum.IsDefined(DirectCodec)) DirectCodec = d.DirectCodec;
+        if (!Enum.IsDefined(Role)) Role = d.Role;
+        DirectBitrateMbps = Math.Clamp(DirectBitrateMbps, 15, 200);
+        if (DirectPort is <= 1024 or >= 65536) DirectPort = d.DirectPort;
+        if (TargetHeight is not 0 and (< 360 or > 4320)) TargetHeight = d.TargetHeight;
+        Fps = Math.Clamp(Fps, 10, 240);
+
+        SystemVolume = Volume(SystemVolume);
+        MicrophoneVolume = Volume(MicrophoneVolume);
+        ReturnVolume = Volume(ReturnVolume);
+        ShareVolume = Volume(ShareVolume);
+        MicLinkVolume = Volume(MicLinkVolume);
+
+        DisplayDeviceName ??= "";
+        DisplayFriendlyName ??= "";
+        SystemAudioDeviceId ??= "";
+        CapturedApps ??= "";
+        MicrophoneDeviceId ??= "";
+        ReturnDeviceId ??= "";
+        MicOutputDeviceId ??= "";
+        GameAudioOutputDeviceId ??= "";
+        Language ??= "";
+        if (string.IsNullOrWhiteSpace(SourceName) || SourceName.Equals("FenixLink", StringComparison.OrdinalIgnoreCase)) SourceName = d.SourceName;
     }
 
     public void Save()
     {
-        try
+        try { SaveTo(FilePath); }
+        catch (Exception ex) { Log.WarnThrottled("settings-save", "Réglages non enregistrés : " + ex.Message, TimeSpan.FromMinutes(1)); }
+    }
+
+    internal void SaveTo(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
         {
-            Directory.CreateDirectory(Folder);
-            var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-            File.Move(tmp, FilePath, true);
+            JsonSerializer.Serialize(fs, this, Json);
+            fs.Flush(flushToDisk: true); // sinon une coupure de courant peut laisser un fichier vide
         }
-        catch { /* non bloquant */ }
+        File.Move(tmp, path, true);
     }
 }
 

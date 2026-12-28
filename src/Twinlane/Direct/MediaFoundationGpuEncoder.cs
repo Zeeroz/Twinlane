@@ -460,6 +460,13 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
 
     private void AsyncEventLoop()
     {
+        // Une exception dans ce thread fermerait Twinlane : l'encodeur s'arrête et le moteur vidéo le recrée.
+        try { PumpEvents(); }
+        catch (Exception ex) { if (_running) Log.Error("Encodeur GPU : thread interrompu", ex); }
+    }
+
+    private void PumpEvents()
+    {
         while (_running)
         {
             IntPtr evt = IntPtr.Zero;
@@ -550,7 +557,7 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
                             {
                                 if (_copyBuf.Length < (int)len) _copyBuf = new byte[Math.Max((int)len, _copyBuf.Length * 2)];
                                 new ReadOnlySpan<byte>((void*)ptr, (int)len).CopyTo(_copyBuf);
-                                EmitAnnexB(_copyBuf.AsSpan(0, (int)len), cleanPoint, sampleTime100ns / 10L, encodeUs);
+                                if (_running) EmitAnnexB(_copyBuf.AsSpan(0, (int)len), cleanPoint, sampleTime100ns / 10L, encodeUs);
                             }
                             finally { BufferUnlock(contig); }
                         }
@@ -664,8 +671,12 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
         _isAsync = false;
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _running = false;
         if (_mft != IntPtr.Zero)
         {
@@ -682,7 +693,12 @@ internal sealed unsafe class MediaFoundationGpuEncoder : IGpuVideoEncoder
             }
             catch { /* ignoré */ }
         }
-        _eventThread?.Join(500);
+        if (_eventThread != null && !_eventThread.Join(1000))
+        {
+            // Pilote bloqué : libérer ce qu'il utilise encore ferait planter Twinlane. On préfère perdre un peu de mémoire.
+            Log.Warn("Encodeur GPU : le pilote ne rend pas la main, ressources abandonnées");
+            return;
+        }
         _eventThread = null;
         ReleaseEncoder();
         if (_dxgiMgr != IntPtr.Zero) { ComRelease(_dxgiMgr); _dxgiMgr = IntPtr.Zero; }

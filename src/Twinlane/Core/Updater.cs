@@ -173,6 +173,8 @@ public static class Updater
         return 0;
     }
 
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>Dossier temporaire des installateurs téléchargés.</summary>
     private static string DownloadFolder => Path.Combine(Path.GetTempPath(), "Twinlane-update");
 
@@ -181,7 +183,7 @@ public static class Updater
     /// puis ferme Twinlane : l'installateur attend la fermeture, remplace les fichiers et relance Twinlane.
     /// Retourne seulement en cas d'échec (sinon l'application se ferme).
     /// </summary>
-    public static async Task DownloadAndApplyAsync(UpdateInfo update, IProgress<string> progress, Action exitApp, CancellationToken ct = default)
+    public static async Task DownloadAndApplyAsync(UpdateInfo update, IProgress<string> progress, Func<bool> isStreaming, Action exitApp, CancellationToken ct = default)
     {
         var current = Environment.ProcessPath ?? "";
         if (!current.EndsWith("Twinlane.exe", StringComparison.OrdinalIgnoreCase) || current.Contains(Path.Combine("bin", "Debug"), StringComparison.OrdinalIgnoreCase))
@@ -189,7 +191,28 @@ public static class Updater
 
         Directory.CreateDirectory(DownloadFolder);
         var newFile = Path.Combine(DownloadFolder, $"Twinlane-{update.DisplayVersion}-Setup-x64.exe");
+        try { await DownloadAndCheckAsync(update, newFile, progress, ct); }
+        catch
+        {
+            try { File.Delete(newFile); } catch { /* sera supprimé au prochain démarrage */ }
+            throw;
+        }
 
+        // Un direct a pu être lancé pendant le téléchargement : on ne le coupe jamais.
+        if (isStreaming())
+            throw new InvalidOperationException(T("Un direct est en cours : relance la mise à jour quand il sera terminé.", "A stream is running: start the update again once it has ended."));
+
+        // L'installateur (mode silencieux) attend que Twinlane soit fermé, installe au même endroit puis relance avec --updated.
+        progress.Report(T("Installation…", "Installing…"));
+        var args = $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /twinlaneupdate=1 /LANG={(Loc.English ? "en" : "fr")}";
+        Log.Info($"Mise à jour {CurrentVersionString} → {update.DisplayVersion} : lancement de l'installateur {newFile} {args}");
+        Process.Start(new ProcessStartInfo(newFile, args) { UseShellExecute = true });
+        Log.Flush();
+        exitApp();
+    }
+
+    private static async Task DownloadAndCheckAsync(UpdateInfo update, string newFile, IProgress<string> progress, CancellationToken ct)
+    {
         using var http = NewClient(TimeSpan.FromMinutes(10));
         progress.Report(T($"Téléchargement de la version {update.DisplayVersion}…", $"Downloading version {update.DisplayVersion}…"));
         Log.Info($"Mise à jour vers {update.Tag} : téléchargement {update.ExeUrl}");
@@ -202,7 +225,18 @@ public static class Updater
             await using var dst = File.Create(newFile);
             var buffer = new byte[81920];
             long done = 0; int read, lastPct = -1;
-            while ((read = await src.ReadAsync(buffer, ct)) > 0)
+            // Le délai du client HTTP ne couvre pas la lecture du fichier : sans celui-ci, une connexion figée bloquerait pour toujours.
+            using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            async Task<int> ReadOrStall()
+            {
+                stall.CancelAfter(StallTimeout);
+                try { return await src.ReadAsync(buffer, stall.Token); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new IOException(T("Le téléchargement ne répond plus. Vérifie ta connexion puis réessaie.", "The download stopped responding. Check your connection and try again."));
+                }
+            }
+            while ((read = await ReadOrStall()) > 0)
             {
                 await dst.WriteAsync(buffer.AsMemory(0, read), ct);
                 done += read;
@@ -217,7 +251,6 @@ public static class Updater
         progress.Report(T("Vérification du fichier…", "Checking the file…"));
         if (update.Sha256Url == null)
         {
-            File.Delete(newFile);
             throw new InvalidOperationException(T("La release n'a pas d'empreinte SHA-256 : mise à jour refusée.", "The release has no SHA-256 checksum: update refused."));
         }
         var expected = (await http.GetStringAsync(update.Sha256Url, ct)).Trim().Split(' ', '\t', '\r', '\n')[0].ToLowerInvariant();
@@ -226,19 +259,10 @@ public static class Updater
             actual = Convert.ToHexString(await SHA256.HashDataAsync(f, ct)).ToLowerInvariant();
         if (expected != actual)
         {
-            File.Delete(newFile);
             Log.Error($"Empreinte invalide : attendue {expected}, obtenue {actual}");
             throw new InvalidOperationException(T("Le fichier téléchargé est corrompu (empreinte SHA-256 différente) : mise à jour annulée.",
                                                   "The downloaded file is corrupted (SHA-256 mismatch): update cancelled."));
         }
-
-        // L'installateur (mode silencieux) attend que Twinlane soit fermé, installe au même endroit puis relance avec --updated.
-        progress.Report(T("Installation…", "Installing…"));
-        var args = $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /twinlaneupdate=1 /LANG={(Loc.English ? "en" : "fr")}";
-        Log.Info($"Mise à jour {CurrentVersionString} → {update.DisplayVersion} : lancement de l'installateur {newFile} {args}");
-        Process.Start(new ProcessStartInfo(newFile, args) { UseShellExecute = true });
-        Log.Flush();
-        exitApp();
     }
 
     /// <summary>Au démarrage : supprime les installateurs téléchargés et les anciens fichiers temporaires.</summary>
